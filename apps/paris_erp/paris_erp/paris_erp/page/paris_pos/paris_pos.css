@@ -250,10 +250,10 @@
 	.rc-total { font-weight: bold; font-size: 13px; background: #000 !important; color: #fff !important; padding: 1mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 	.rc-foot { text-align: center; margin-top: 6px; }
 	.rc-legal { font-size: 8px; text-align: center; margin-top: 2mm; }
-	#pp-receipt.rc-58 { width: 54mm; font-size: 10px; }
+	#pp-receipt.rc-58 { width: 48mm; font-size: 10px; }
 	#pp-receipt.rc-58 .rc-head, #pp-receipt.rc-58 .rc-kind { font-size: 12px; }
 	.rc-logo { display: block; max-width: 40mm; max-height: 18mm; margin: 0 auto 1mm; }
-	.rc-bc { display: block; width: 100%; height: 12mm; margin: 2mm 0 0; }
+	.rc-bc { display: block; width: 100%; height: 12mm; margin: 2mm auto 0; }
 	.rc-bcnum { text-align: center; font-size: 9px; letter-spacing: 1px; direction: ltr; }
 	.rc-policy { font-size: 9px; text-align: center; margin-top: 2mm; }
 }

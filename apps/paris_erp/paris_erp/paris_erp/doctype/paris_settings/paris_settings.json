@@ -1397,7 +1397,8 @@
    "fieldtype": "Attach Image",
    "label": "Logo on the copy / اللوجو",
    "permlevel": 1,
-   "description": "D-145 item 5: a PUBLIC file of this site (/files/...); a private file or another site's address is not printed. Empty: the name PARIS only. Owner only, with a reason, logged."
+   "description": "D-145 item 5: a PUBLIC file of this site (/files/...); a private file or another site's address is not printed. Empty: the name PARIS only. Owner only, with a reason, logged.",
+   "make_attachment_public": 1
   },
   {
    "fieldname": "receipt_width",

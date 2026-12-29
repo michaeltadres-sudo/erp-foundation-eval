@@ -385,7 +385,14 @@
 		values.push(check, 106);
 		return { values, widths: values.map((v) => C128[v]).join("") };
 	}
-	function barcodeSvg(text, height) {
+	// a module of 0.25 mm (2 dots of a 203 dpi printer) when the whole code fits the paper's printable width (mm), else none (stretched)
+	function barcodeModule(text, paperMm) {
+		const c = code128(text);
+		if (!c) return null;
+		const modules = c.widths.split("").reduce((a, n) => a + Number(n), 0) + 20;
+		return modules * 0.25 <= Number(paperMm) ? 0.25 : null;
+	}
+	function barcodeSvg(text, height, moduleMm) {
 		const c = code128(text);
 		if (!c) return "";
 		const h = Number(height) > 0 ? Number(height) : 40,
@@ -396,7 +403,8 @@
 			if (i % 2 === 0) bars += `<rect x="${x}" y="0" width="${n}" height="${h}"/>`;
 			x += Number(n);
 		});
-		return `<svg class="rc-bc" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x + q} ${h}" preserveAspectRatio="none" shape-rendering="crispEdges">${bars}</svg>`;
+		const fixed = Number(moduleMm) > 0 ? ` style="width:${+((x + q) * Number(moduleMm)).toFixed(3)}mm"` : "";
+		return `<svg class="rc-bc" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x + q} ${h}" preserveAspectRatio="none" shape-rendering="crispEdges"${fixed}>${bars}</svg>`;
 	}
 	// the printed code leaves out the series' fixed start (ACC-SINV-), so the bars stay wide enough on 58 mm paper; a scan puts it back
 	const INV_PREFIX = "ACC-SINV-";
@@ -406,9 +414,9 @@
 	}
 	function invoiceFromScan(code) {
 		const s = String(code == null ? "" : code).trim();
-		if (!s || s.length > 60 || !/^[A-Za-z0-9][A-Za-z0-9.\/_-]*$/.test(s)) return null;
-		if (s.startsWith(INV_PREFIX)) return s;
-		return /^(RET-)?\d{4}-\d{3,}$/.test(s) ? INV_PREFIX + s : s;
+		// only a name of the series (review of 3361099: an unknown piece's barcode stays «not found»)
+		const tail = s.startsWith(INV_PREFIX) ? s.slice(INV_PREFIX.length) : s;
+		return s.length <= 60 && /^(RET-)?\d{4}-\d{3,}$/.test(tail) ? INV_PREFIX + tail : null;
 	}
 	// a logo of this site only (a public file), never another site's address or a private file
 	function logoUrl(v) {
@@ -421,7 +429,7 @@
 		if (st.ret) return st.item ? "return_box_item" : st.invoice ? "return_box" : "not_found";
 		if (st.exch) {
 			if (st.exchOff && st.item) return "exchange_piece";
-			if (st.item) return "add";
+			if (st.item) return "exchange_piece_refused";
 			return st.invoice ? "exchange_box" : "not_found";
 		}
 		if (st.grid) return st.item ? "add" : "not_found";
@@ -430,10 +438,16 @@
 		return st.invoice ? "invoice" : "not_found";
 	}
 	// the last salesperson stays on the next invoice while the branch still lists him
-	function keepSp(last, people) {
+	function keepSp(last, people, required) {
+		if (required === false) return null;        // the owner's own drawer needs no salesperson: none is kept
 		return last && (people || []).some((p) => p.sales_person === last) ? last : null;
 	}
 	// card in one tap: a non-cash way tapped while the payment holds only the screen's own untouched cash line takes its place, for the whole amount
+	// what is left to pay after a gift card and points already entered (the screen's own cash line holds this much)
+	function dueAfterRedeem(s) {
+		const r = (x) => Math.round(Number(x || 0) * 100) / 100;
+		return Math.max(0, r(Number(s.total || 0) - (s.gcCode ? Number(s.gcAmt || 0) : 0) - Number(s.loyAmt || 0)));
+	}
 	function oneTapRows(rows, mode, type, total) {
 		const r = rows || [];
 		if (r.length !== 1 || !r[0].auto || r[0].type !== "Cash" || type === "Cash" || !(Number(total) > 0)) return null;
@@ -449,7 +463,8 @@
 		const rs = rc.receipt || {};
 		const logo = logoUrl(rs.logo);
 		const policy = String(rs.policy == null ? "" : rs.policy).trim();
-		const bc = rc.invoice ? barcodeSvg(barcodeText(rc.invoice)) : "";
+		const paper = String(rs.width) === "58" ? 48 : 72;
+		const bc = rc.invoice ? barcodeSvg(barcodeText(rc.invoice), 40, barcodeModule(barcodeText(rc.invoice), paper)) : "";
 		return `
 <div class="rc-head">${logo ? `<img class="rc-logo" src="${esc(logo)}" alt="">` : ""}<b>PARIS</b><div>${esc(rc.shop || "")}</div></div>
 <div class="rc-kind">${esc(rc.kindLabel || "")}</div>
@@ -904,6 +919,9 @@ ${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` :
 		});
 		S.templates = b.templates || [];
 		S.customers = new Map((b.customers || []).map((c) => [c.customer, c]));
+		// the copy's logo is fetched once now, so the paper has it when it prints (review of 3361099, 7)
+		const logo = logoUrl(((b.receipt || {}).logo) || "");
+		if (logo && typeof Image !== "undefined") new Image().src = logo;
 	}
 	let bootSaveTimer = null;
 	function saveBoot() {
@@ -1439,7 +1457,9 @@ ${
 	async function onScan(code) {
 		code = String(code).trim();
 		let item = S.byBarcode.get(code) || (S.items.has(code) ? code : null);
-		if (!item && S.online) {
+		// review of 3361099 (1): an invoice number is never looked up as a piece (the server's ITEM_NOT_FOUND ended the scan before its route)
+		const inv = item ? null : invoiceFromScan(code);
+		if (!item && !inv && S.online) {
 			try {
 				const r = await pos("scan_barcode", { pos_profile: S.profile, barcode: code });
 				if (r && r.item) {
@@ -1449,7 +1469,7 @@ ${
 					saveBoot();
 				}
 			} catch (e) {
-				return showMsg(e.code, e.detail);
+				if (e.code !== "ITEM_NOT_FOUND") return showMsg(e.code, e.detail);
 			}
 		}
 		const open = (id) => !!(S.root.querySelector(`#${id}.open`) || (document.getElementById(id) && document.getElementById(id).classList.contains("open")));
@@ -1457,8 +1477,7 @@ ${
 		const route = scanRoute({ done: open("pp-done"), ret: open("pp-ret"), exch: open("pp-exch"),
 			exchOff: !!(exOffField && !exOffField.classList.contains("pp-hidden")), grid: !!document.getElementById("pp-grid"),
 			other: anyModal() && !open("pp-done") && !open("pp-ret") && !open("pp-exch") && !document.getElementById("pp-grid"),
-			item: !!item, invoice: item ? null : invoiceFromScan(code) });
-		const inv = invoiceFromScan(code);
+			item: !!item, invoice: inv });
 		const fill = (id, btn) => {
 			const el = document.getElementById(id);
 			if (!el) return;
@@ -1483,6 +1502,8 @@ ${
 				return fill("pp-ex-inv", "pp-ex-load");
 			case "exchange_piece":
 				return fill("pp-ex-code", "pp-ex-add");
+			case "exchange_piece_refused":
+				return showMsg("ERROR", "القطع الجديدة تتمسح قبل ما تفتح الاستبدال: اقفل النافذة وامسحها، أو امسح رقم الفاتورة الأصلية هنا");
 			case "invoice":
 				return invoiceScanned(inv);
 			case "refuse":
@@ -2082,13 +2103,17 @@ ${
 		if (cu && cu.loyalty_program && S.online && !S.loyalty[cu.customer]) refreshCustomer(cu.customer).then(renderPayRedeem);
 	}
 	// «كارت»: the payment opens with the card for the whole amount (the branch's first bank way), the cashier confirms as usual
-	const cardMode = () => payModes().find((x) => x.type === "Bank") || null;
+	const cardMode = () => {
+		const bank = payModes().filter((x) => x.type === "Bank");
+		const like = /visa|card|master|meeza|كارت|فيزا|ميزة|بطاقة/i;
+		return bank.find((x) => like.test(`${x.mode_of_payment} ${x.label_ar || ""}`)) || bank[0] || null;
+	};
 	function openPayCard() {
 		const x = cardMode();
 		if (!x) return openPay();
 		openPay();
 		if (!S.pay.open) return;
-		const swap = oneTapRows(S.pay.rows, x.mode_of_payment, x.type, payState().total);
+		const swap = oneTapRows(S.pay.rows, x.mode_of_payment, x.type, dueAfterRedeem(payState()));
 		if (swap) {
 			S.pay.rows = swap;
 			renderPay();
@@ -2193,7 +2218,7 @@ ${
 		if (i < 0) {
 			const x = payModes().find((y) => y.mode_of_payment === mode);
 			if (!x) return;
-			const swap = oneTapRows(P.rows, mode, x.type, payState().total);
+			const swap = oneTapRows(P.rows, mode, x.type, dueAfterRedeem(payState()));
 			if (swap) {
 				P.rows = swap;
 				renderPay();
@@ -2368,8 +2393,8 @@ ${
 		S.lastSp = c.sp || null;
 		// the sold tab is closed; the other (parked) tabs stay as they are
 		S.carts = S.carts.filter((x) => x.id !== c.id);
-		if (!S.carts.length) S.carts.push(newCart());
-		S.activeId = S.carts[S.carts.length - 1].id;
+		// review of 3361099 (5): an EMPTY tab with the last salesperson, never a parked customer's tab (a scan after closing the window lands there)
+		newInvoice();
 		S.sel = null;
 		S.open = null;
 		await saveCartsNow().catch(() => {});
@@ -2464,7 +2489,7 @@ ${
 			S.carts.push(c);
 		}
 		S.activeId = c.id;
-		if (!c.sp) c.sp = keepSp(S.lastSp, salesPeople());
+		if (!c.sp) c.sp = keepSp(S.lastSp, salesPeople(), !!(((S.boot && S.boot.profile) || {}).salesperson_required));
 		saveCarts();
 		renderCart();
 		return c;
@@ -2544,12 +2569,17 @@ ${
 			document.head.appendChild(pg);
 		}
 		pg.textContent = String(((S.boot && S.boot.receipt) || {}).width) === "58" ? "@media print { @page { size: 58mm auto; margin: 2mm; } }" : "";
-		document.body.classList.add("pp-printing");
-		try {
-			window.print();
-		} finally {
-			setTimeout(() => document.body.classList.remove("pp-printing"), 500);
-		}
+		// review of 3361099 (7): the logo is drawn before the paper prints (at most a second; offline a logo not kept by the browser is left out)
+		const img = document.querySelector("#pp-receipt .rc-logo");
+		const ready = img && !img.complete && img.decode ? Promise.race([img.decode().catch(() => {}), new Promise((r) => setTimeout(r, 1000))]) : Promise.resolve();
+		return ready.then(() => {
+			document.body.classList.add("pp-printing");
+			try {
+				window.print();
+			} finally {
+				setTimeout(() => document.body.classList.remove("pp-printing"), 500);
+			}
+		});
 	}
 
 	// ------------------------------------------------------------------ returns
@@ -2988,8 +3018,8 @@ ${x.lines
 		});
 		saveBoot();
 		S.carts = S.carts.filter((x) => x.id !== c.id);
-		if (!S.carts.length) S.carts.push(newCart());
-		S.activeId = S.carts[S.carts.length - 1].id;
+		// review of 3361099 (5): an EMPTY tab with the last salesperson, never a parked customer's tab (a scan after closing the window lands there)
+		newInvoice();
 		S.sel = null;
 		await saveCartsNow().catch(() => {});
 		renderCart();
