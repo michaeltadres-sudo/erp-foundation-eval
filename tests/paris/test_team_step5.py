@@ -53,4 +53,15 @@ def test_both_read_the_daily_reports_calculators():
     assert "DRL.discount_block(" in sa2 and "DR._trusted_children(" in sa2 and '"Sales Invoice Item"' in sa2 and "L.discount_severity(" in sa2
     assert "started_on" in sa2
     t = L()
-    assert "high_discount" not in t.ri1_rules(["high_discount"], {"SA2", "RI1"})
+    # D-072 (review 1 #2): SA2 sees the day, F15's unusual discount one invoice; RI1 keeps the rule and leaves out only a branch day SA2 raised
+    assert "high_discount" in t.ri1_rules(["high_discount"], {"SA2", "RI1"})
+
+
+def test_review_1_fixes():
+    sa1 = _fn(CH, "sa1")
+    assert '"POS Closing Entry"' in sa1 and '"PARIS Sync Issue"' in sa1 and "complete" in sa1 and "notes" in sa1     # 1: a branch not closed
+    ri1 = _fn(CH, "ri1")
+    assert 'L.card_key("SA2"' in ri1 and '"high_discount"' in ri1                                                  # 2
+    sa2 = _fn(CH, "sa2")
+    assert "قبل الخصم" in sa2 and 'add_days(ctx["today"], -1)' in sa2 and "_where(br)" in sa2                       # 3, 4, 7
+    assert '"SA1": "paris_erp.daily_report"' in CH and '"SA2": "paris_erp.daily_report"' in CH                       # 6
