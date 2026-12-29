@@ -58,5 +58,5 @@ def test_review_1_fixes():
     fi4 = _fn(CH, "fi4")
     assert "new or up 10 %" in fi4                                                                       # 4: the tell-again rule says when
     fi3 = _fn(CH, "fi3")
-    assert "من غير فرع" in fi3 and "فات معاده" in fi3                                                     # 6: wording
-    assert "من غير فرع" in _fn(CH, "fi4")
+    assert "_where(br)" in fi3 and "فات معاده" in fi3 and "_where(br)" in _fn(CH, "fi4")                  # 6: wording
+    assert "من غير فرع" in _fn(CH, "_where")
