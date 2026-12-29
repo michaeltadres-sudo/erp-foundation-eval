@@ -93,7 +93,7 @@ frappe.pages["paris-team"].on_page_load = function (wrapper) {
 		const btns = buttonsFor(c).map((b) => `<button class="btn ${b.action === "seen" ? "btn-primary" : "btn-default"}" data-card="${esc(c.name)}" data-act="${b.action}">${esc(b.label)}</button>`).join("");
 		const urgent = c.severity === "High" || c.severity === "Critical";
 		return `<div class="pt-card" data-name="${esc(c.name)}">
-<div class="pt-muted">${esc(mgrName(c.manager))}${c.branch ? " · " + esc(c.branch) : ""} · ${esc(sinceText(c.first_seen, data.as_of))}${c.occurrences > 1 ? " · اتكرر " + num(c.occurrences) + " مرة" : ""}</div>
+<div class="pt-muted">${c.learning ? esc("تحت التدريب") + " · " : ""}${esc(mgrName(c.manager))}${c.branch ? " · " + esc(c.branch) : ""} · ${esc(sinceText(c.first_seen, data.as_of))}${c.occurrences > 1 ? " · اتكرر " + num(c.occurrences) + " مرة" : ""}</div>
 <div class="pt-title ${urgent ? "pt-urgent" : ""}">${esc(c.headline)}</div>
 ${size.length ? `<div>${size.join(" · ")}</div>` : ""}
 ${steps ? `<ul style="margin:6px 0 0;padding-inline-start:18px">${steps}</ul>` : ""}

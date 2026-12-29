@@ -23,6 +23,7 @@ MANAGERS = (
     {"id": "growth", "name_ar": "مدير التوسع", "checks": (), "learning": True},
 )
 MANAGER_OF = {c: m["id"] for m in MANAGERS for c in m["checks"]}
+LEARNING_MANAGERS = {m["id"] for m in MANAGERS if m.get("learning")}      # choice 6 «تحت التدريب»: their cards are shown, never sent or counted
 # checks whose card can never be dismissed, snoozed or called wrong, and that a person never closes by hand
 NO_DISMISS = {"ST1", "RI5"}
 CLOSES_ONLY_BY_ITSELF = {"ST1"}

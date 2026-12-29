@@ -356,7 +356,7 @@ def _card_out(r):
     return {"evidence": _evidence_links(r.get("evidence")), "name": r.name, "check_id": r.check_id, "manager": r.manager, "branch": r.branch, "severity": r.severity, "amount": r.amount,
             "quantity": r.quantity, "headline": r.headline, "steps": json.loads(r.steps or "[]"), "route": r.route, "state": r.state,
             "first_seen": str(r.first_seen or ""), "last_seen": str(r.last_seen or ""), "occurrences": r.occurrences,
-            "always_show": bool(r.always_show), "can": [a for a, s in CARD_ACTIONS.items() if L.can_change(r.state, s, r.check_id)]}
+            "always_show": bool(r.always_show), "learning": r.manager in L.LEARNING_MANAGERS, "can": [a for a, s in CARD_ACTIONS.items() if L.can_change(r.state, s, r.check_id)]}
 
 
 CARD_FIELDS = ["name", "check_id", "manager", "branch", "severity", "amount", "quantity", "headline", "steps", "route", "state", "first_seen",
@@ -377,8 +377,10 @@ def overview():
     snoozed = frappe.db.count(CARD, {"state": "snoozed", "snooze_until": [">", now]})
     for m in L.MANAGERS:
         mine = [runs[c] for c in m["checks"] if c in runs]
-        if not m["checks"]:
-            status = "waiting" if m.get("waiting") else ("learning" if m.get("learning") else "not_built")
+        if m.get("learning"):
+            status = "learning"                  # choice 6: «تحت التدريب» whatever its checks found; its cards are shown, never counted
+        elif not m["checks"]:
+            status = "waiting" if m.get("waiting") else "not_built"
         elif len(mine) < len(m["checks"]):
             status = "not_run"
         elif any(x.outcome in ("failed", "not_installed") for x in mine):
@@ -390,10 +392,11 @@ def overview():
         managers.append({"id": m["id"], "name_ar": m["name_ar"], "status": status, "last": str(max((x.ended for x in mine), default="") or ""),
                          "open": sum(1 for c in open_rows if c.manager == m["id"]), "waiting": m.get("waiting")})
     cards = [_card_out(r) for r in L.rank([dict(r) for r in open_rows], len(open_rows) or 1, per_manager=None)]
+    waiting = [c for c in cards if c["manager"] not in L.LEARNING_MANAGERS]
     closed = frappe.get_all(CARD, filters={"state": "closed"}, fields=CARD_FIELDS, order_by="closed_on desc", limit_page_length=20)
     last_round = frappe.get_all(RUN, filters={"check_id": "_round"}, fields=["day", "ended", "outcome"], order_by="creation desc", limit_page_length=1)
     return {"as_of": str(now)[:19], "enabled": enabled(), "round_time": _parse_time(_setting("team_round_time", DEFAULT_TIME)), "managers": managers, "cards": cards,
-            "needs_you": len(cards), "snoozed": snoozed, "urgent": sum(1 for c in cards if c["severity"] in ("High", "Critical")),
+            "needs_you": len(waiting), "snoozed": snoozed, "urgent": sum(1 for c in waiting if c["severity"] in ("High", "Critical")),
             "closed": [dict(name=c.name, headline=c.headline, closed_on=str(c.closed_on or ""), close_reason=c.close_reason) for c in closed],
             "last_round": dict(last_round[0]) if last_round else None, "state_ar": L.STATE_AR, "outcome_ar": L.OUTCOME_AR}
 
@@ -401,7 +404,7 @@ def overview():
 def owner_home_card():
     """The badge on /paris-home: how many cards wait for him and how many are urgent (a count, no figure), and whether the team is on."""
     _owner_only()
-    cards = _visible(now_datetime(), ["severity"])
+    cards = [c for c in _visible(now_datetime(), ["severity", "manager"]) if c.manager not in L.LEARNING_MANAGERS]
     return {"n": len(cards), "urgent": sum(1 for c in cards if c.severity in ("High", "Critical")), "on": int(enabled())}
 
 

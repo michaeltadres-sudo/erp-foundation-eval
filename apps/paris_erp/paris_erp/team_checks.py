@@ -232,15 +232,16 @@ def ri5(ctx):
 def st5(ctx):
     """ST5: a transfer between branches sent and not confirmed by the receiving branch 3 days later (the branch desk's own query)."""
     old = add_days(ctx["today"], -3)
-    rows = frappe.db.sql("""select se.name, se.company, se.posting_date, min(d.s_warehouse) as from_branch, min(d.t_warehouse) as to_branch, sum(d.qty) as qty
+    rows = frappe.db.sql("""select se.name, se.company, se.owner, se.posting_date, min(d.s_warehouse) as from_branch, min(d.t_warehouse) as to_branch, sum(d.qty) as qty
                             from `tabStock Entry` se join `tabStock Entry Detail` d on d.parent = se.name and d.parenttype = 'Stock Entry'
                             where se.docstatus = 1 and se.purpose = 'Material Transfer' and se.paris_receipt_status = 'Pending' and se.posting_date <= %s
-                            group by se.name, se.company, se.posting_date""", (old,), as_dict=True)
+                            group by se.name, se.company, se.owner, se.posting_date""", (old,), as_dict=True)
     cards = []
     for r in rows:
         cards.append(_card("ST5", "S", r.company, r.to_branch, r.name, "", "Medium",
                            f"نقل {flt(r.qty):,.0f} قطعة من {_where(r.from_branch)} لـ{_where(r.to_branch)} من يوم {r.posting_date} ولسه ما اتأكدش",
-                           ["كلّم الفرع اللي استلم يأكّد الاستلام"], "transfer", evidence=[{"doctype": "Stock Entry", "name": r.name}], quantity=flt(r.qty)))
+                           ["كلّم الفرع اللي استلم يأكّد الاستلام"], "transfer", evidence=[{"doctype": "Stock Entry", "name": r.name}], quantity=flt(r.qty),
+                           people=[r.owner]))
     return _done(cards)
 
 
@@ -450,21 +451,23 @@ def fi2(ctx):
     from paris_erp import handover_logic as HL
 
     cards = []
-    for r in HL.pending(HO._rows({"status": "Pending"}), get_datetime(ctx["as_of"]), HO.settings().late_hours):
+    raw = HO._rows({"status": "Pending"})
+    company = dict(frappe.get_all("PARIS Cash Handover", filters={"name": ["in", [x.name for x in raw] or ["-"]]}, fields=["name", "company"], as_list=True))
+    for r in HL.pending(raw, get_datetime(ctx["as_of"]), HO.settings().late_hours):
         if not r.get("late"):
             continue
-        cards.append(_card("FI2", "S", r.get("company"), r.get("branch"), r["name"], "", "High",
+        cards.append(_card("FI2", "S", company.get(r["name"]), r.get("branch"), f"late|{r['name']}", "", "High",
                            f"كاش متبعت من {_where(r.get('branch'))} من {int(r['age_hours'])} ساعة ولسه ما اتأكدش ({flt(r['amount']):,.0f})",
                            ["اتأكد إن الفلوس وصلت وأكّد الاستلام"], "handover", evidence=[{"doctype": "PARIS Cash Handover", "name": r["name"]}],
                            amount=flt(r["amount"]), people=[r.get("from_user")]))
     start = max(getdate(add_days(ctx["today"], -7)), getdate(ctx.get("started_on") or "2000-01-01"))
     for r in frappe.get_all("PARIS Cash Handover", filters={"status": "Confirmed with Difference", "confirmed_on": [">=", f"{start} 00:00:00"]},
                             fields=["name", "company", "branch", "difference", "from_user", "confirmed_on"], limit_page_length=0):
-        cards.append(_card("FI2", "O", r.company, r.branch, r.name, "", "High",
+        cards.append(_card("FI2", "O", r.company, r.branch, f"diff|{r.name}", "", "High",
                            f"كاش وصل من {_where(r.branch)} بفرق {abs(flt(r.difference)):,.0f} يوم {getdate(r.confirmed_on)}",
                            ["راجع التسليم مع اللي بعته", "ده يتراجع، مش اتهام"], "handover", evidence=[{"doctype": "PARIS Cash Handover", "name": r.name}],
                            amount=abs(flt(r.difference)), people=[r.from_user]))
-    return _done(cards)
+    return _done(cards, complete=not len(raw) >= 500)       # the screen's list stops at 500 rows: a list that long could not be seen whole
 
 
 # ---------------------------------------------------------------- the purchasing manager
