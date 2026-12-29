@@ -1,0 +1,292 @@
+"""TEAM-1 «فريقك» build step 1 on a real site (fake data only: TEST users with random passwords, TEST warehouses, profiles and items;
+only CHECK / INFO lines are printed). The master switch off: the */15 job does nothing. A round as the owner: an old open shift (EX2), a
+stocktake difference (ST1), negative stock (ST4) and an open sync issue (RI4) each make ONE card; a second round updates them (no second card);
+once each is put right, the next round closes the standing ones as solved; the stocktake card cannot be dismissed, snoozed, called wrong or
+closed by hand and closes only once the stocktake is decided AND the owner saw it; a failing check is «failed» and closes nothing; two taps:
+the second gets the card as it is; reasons and snooze days are checked. Who: the owner only (a System Manager, a branch manager and a
+cashier read no card, no run, by any route; Administrator refused at the route once an owner is designated); the records are written by
+the team only and never deleted. Nothing is sent: no WhatsApp row appears.
+Script shape: one raw string run by exec() in a fresh namespace (bench console is an embedded IPython shell)."""
+SRC = r'''
+import json
+import secrets
+
+import frappe
+import frappe.client  # noqa: F401
+from frappe.utils import add_days, nowdate
+
+SYS = "paris_team"
+COMPANY = "TEST PARIS GROUP"
+TAG = secrets.token_hex(3)
+
+
+def _out(name, ok, detail=""):
+    print(f"CHECK {SYS} {name}={'PASS' if ok else 'FAIL'} {detail}".rstrip(), flush=True)
+
+
+def _info(msg):
+    print(f"INFO {SYS} {msg}", flush=True)
+
+
+def _err(e):
+    msg = str(e)
+    if not msg.strip():
+        import traceback
+        log = [str(m.get("message") if isinstance(m, dict) else m) for m in (getattr(frappe.local, "message_log", None) or [])][-1:]
+        where = [f"{f.name}:{f.lineno}" for f in traceback.extract_tb(e.__traceback__)[-4:]]
+        msg = f"{' '.join(log)} at {' < '.join(reversed(where))}"
+    return f"{type(e).__name__}: {msg[:300]}".replace("\n", " ")
+
+
+def check(name, fn):
+    try:
+        r = fn()
+        ok, detail = (r if isinstance(r, tuple) else (r, ""))
+        _out(name, bool(ok), detail)
+        return bool(ok)
+    except Exception as e:  # noqa: BLE001
+        _out(name, False, _err(e))
+        return False
+
+
+def refused(fn, code=None):
+    try:
+        fn()
+    except frappe.PermissionError as e:
+        return (code is None or code in str(e)), _err(e)
+    except Exception as e:  # noqa: BLE001
+        return False, "not a PermissionError: " + _err(e)
+    return False, "not refused"
+
+
+def raises(fn, code=None):
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001
+        return (code is None or code in str(e)), _err(e)
+    return False, "not refused"
+
+
+def as_user(user, fn):
+    from paris_erp import branch as B
+    frappe.set_user(user)
+    B.clear_cache()
+    try:
+        return fn()
+    finally:
+        frappe.set_user("Administrator")
+        B.clear_cache()
+
+
+PASSWORDS = {}      # the manager's password is kept for setting his approval PIN (fixture only; nothing printed)
+
+
+def make_user(key, roles):
+    email = f"team.{key}.{TAG}@example.com"
+    pwd = "T-" + secrets.token_hex(10) + "-Aa9!"
+    PASSWORDS[email] = pwd
+    u = frappe.get_doc({"doctype": "User", "email": email, "first_name": f"TEAM {key}", "send_welcome_email": 0, "new_password": pwd})
+    for r in roles:
+        u.append("roles", {"role": r})
+    u.insert(ignore_permissions=True)
+    return email
+
+
+def make_warehouse(key):
+    w = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"TEAM {key} {TAG}", "company": COMPANY})
+    w.insert(ignore_permissions=True)
+    return w.name
+
+
+def make_profile(key, warehouse, users, customer):
+    comp = frappe.get_doc("Company", COMPANY)
+    from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
+    cash = get_bank_cash_account("Cash", COMPANY).get("account")
+    p = frappe.get_doc({"doctype": "POS Profile", "__newname": f"TEST TEAM {key} {TAG}", "company": COMPANY, "customer": customer, "warehouse": warehouse,
+                        "currency": comp.default_currency or "EGP", "selling_price_list": "TEST RETAIL", "write_off_account": comp.write_off_account,
+                        "write_off_cost_center": comp.cost_center, "cost_center": comp.cost_center, "allow_partial_payment": 1,
+                        "account_for_change_amount": cash, "payments": [{"mode_of_payment": "Cash", "default": 1}],
+                        "applicable_for_users": [{"user": u, "default": 1 if i == 0 else 0} for i, u in enumerate(users)],
+                        "paris_max_discount_percent": 15, "paris_max_discount_percent_manager": 25, "paris_cash_move_cap": 503,
+                        "paris_limit_change_reason": f"TEST TEAM campaigns profile {key} made for the runtime run {TAG}"})
+    p.insert(ignore_permissions=True)
+    return p.name
+
+
+def make_group(key):
+    parent = frappe.get_all("Item Group", filters={"is_group": 1}, pluck="name", order_by="lft asc", limit=1)[0]
+    g = frappe.get_doc({"doctype": "Item Group", "item_group_name": f"TEST TEAM {key} {TAG}", "parent_item_group": parent, "is_group": 0})
+    g.insert(ignore_permissions=True)
+    return g.name
+
+
+def make_item(key, group, price=100, cost=50):
+    code = f"TEST-TEAM-{key}-{TAG}"
+    frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "item_group": group, "stock_uom": "Nos", "is_stock_item": 1,
+                    "valuation_rate": cost}).insert(ignore_permissions=True)
+    frappe.get_doc({"doctype": "Item Price", "item_code": code, "price_list": "TEST RETAIL", "price_list_rate": price}).insert(ignore_permissions=True)
+    return code
+
+
+def receive(wh, lines, cost=50):
+    se = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "purpose": "Material Receipt", "company": COMPANY,
+                         "to_warehouse": wh, "items": [{"item_code": i, "qty": q, "t_warehouse": wh, "basic_rate": cost} for i, q in lines]})
+    se.insert(ignore_permissions=True)
+    se.submit()
+
+
+def open_shift(user, profile):
+    op = frappe.get_doc({"doctype": "POS Opening Entry", "period_start_date": frappe.utils.now(), "posting_date": nowdate(), "company": COMPANY,
+                         "pos_profile": profile, "user": user, "balance_details": [{"mode_of_payment": "Cash", "opening_amount": 500}]})
+    op.insert(ignore_permissions=True)
+    op.submit()
+
+
+
+
+def run():
+    from paris_erp import access_control as AC
+    st0 = AC._stepup_needed
+    try:
+        _run()
+    finally:
+        frappe.db.rollback()
+        frappe.set_user("Administrator")
+        AC._stepup_needed = st0
+        frappe.db.commit()
+
+
+def _run():
+    from paris_erp import access_control as AC
+    from paris_erp import owner as OW
+    from paris_erp import team as T
+    from paris_erp import team_checks as TC
+
+    AC._stepup_needed = lambda *a, **k: False
+    OWNER = OW.owner_account() or "Administrator"
+    U = {"sysmgr": make_user("sysmgr", ["System Manager"]), "mgr": make_user("mgr", ["PARIS Branch Manager", "Stock User"]),
+         "cashier": make_user("cashier", ["PARIS Cashier"])}
+    WA = make_warehouse("A")
+    walk = frappe.get_all("Customer", pluck="name", limit=1)[0]
+    PA = as_user(OWNER, lambda: make_profile("A", WA, [U["cashier"], U["mgr"]], walk))
+    G = make_group("ALL")
+    I1 = make_item("I1", G)
+    receive(WA, [(I1, 1)])
+    frappe.db.commit()
+    wa_ = frappe.db.count("PARIS WhatsApp Message") if frappe.db.exists("DocType", "PARIS WhatsApp Message") else 0
+
+    # the switch off: the job does nothing
+    runs0 = frappe.db.count("PARIS Team Run")
+    frappe.db.set_single_value("PARIS Settings", "team_enabled", 0)
+    T.scheduled()
+    check("the_switch_off_does_nothing", lambda: (frappe.db.count("PARIS Team Run") == runs0, ""))
+
+    # the facts
+    open_shift(U["cashier"], PA)
+    sh = frappe.get_all("POS Opening Entry", filters={"pos_profile": PA, "status": "Open"}, pluck="name")[0]
+    frappe.db.set_value("POS Opening Entry", sh, "period_start_date", add_days(nowdate(), -2) + " 09:00:00", update_modified=False)
+    stk = frappe.get_doc({"doctype": "PARIS Stocktake", "company": COMPANY, "branch": WA, "status": "Posted", "diff_lines": 2, "tier": "Small",
+                          "submitted_on": frappe.utils.now(), "submitted_by": U["mgr"]})
+    stk.name = f"TEST-TEAM-STK-{TAG}"
+    stk.db_insert()
+    frappe.db.set_value("Bin", {"item_code": I1, "warehouse": WA}, "actual_qty", -1, update_modified=False)
+    si = frappe.get_doc({"doctype": "PARIS Sync Issue", "issue_type": "Error", "status": "Open", "pos_profile": PA, "message": f"TEST TEAM {TAG}"})
+    si.name = f"TEST-TEAM-SYNC-{TAG}"
+    si.db_insert()
+    frappe.db.commit()
+
+    def mine(check_id, state=None):
+        f = {"check_id": check_id, "branch": WA}
+        if state:
+            f["state"] = state
+        return frappe.get_all("PARIS Team Card", filters=f, fields=["name", "state", "occurrences", "close_reason", "kind", "severity"])
+
+    r1 = as_user(OWNER, lambda: T.run_now())
+    check("a_round_runs_every_built_check", lambda: ({x["check_id"] for x in r1["results"]} == {"EX1", "EX2", "ST1", "ST4", "RI3", "RI4"}, str(r1)[:300]))
+    check("an_old_open_shift_makes_one_card", lambda: (len(mine("EX2")) == 1 and mine("EX2")[0].severity == "High", str(mine("EX2"))))
+    check("a_stocktake_difference_makes_one_card", lambda: (len(mine("ST1")) == 1 and mine("ST1")[0].kind == "O", str(mine("ST1"))))
+    check("negative_stock_makes_one_card", lambda: (len(mine("ST4")) == 1, str(mine("ST4"))))
+    check("an_open_sync_issue_makes_one_card", lambda: (len(mine("RI4")) == 1, str(mine("RI4"))))
+    check("run_now_twice_is_refused", lambda: raises(lambda: as_user(OWNER, lambda: T.run_now()), "TOO_SOON"))
+    as_user(OWNER, lambda: T.run_round("now", force=True))
+    frappe.db.commit()
+    check("a_second_round_updates_the_card_and_makes_no_second", lambda: (len(mine("EX2")) == 1 and mine("EX2")[0].occurrences == 2 and len(mine("ST1")) == 1,
+                                                                           str(mine("EX2"))))
+
+    # the owner's screen and his actions
+    ov = as_user(OWNER, lambda: T.overview())
+    check("the_owner_sees_the_cards_ranked", lambda: (ov["needs_you"] >= 4 and any(c["check_id"] == "ST1" for c in ov["cards"]) and len(ov["managers"]) == 11, str(ov)[:200]))
+    check("a_manager_not_built_says_so", lambda: (next(m for m in ov["managers"] if m["id"] == "production")["status"] == "waiting", ""))
+    c_st = mine("ST1")[0].name
+    for a in ("dismiss", "snooze", "wrong", "close"):
+        check(f"a_stocktake_card_cannot_{a}", lambda a=a: raises(lambda: as_user(OWNER, lambda: T.act(c_st, a, "new", "TEST reason text here", 1)), "TEAM_STATE"))
+    frappe.db.rollback()
+    c_ex = mine("EX2")[0].name
+    check("a_dismissal_needs_a_reason", lambda: raises(lambda: as_user(OWNER, lambda: T.act(c_ex, "dismiss", "new", "")), "REASON_REQUIRED"))
+    check("a_snooze_is_1_3_or_7_days", lambda: raises(lambda: as_user(OWNER, lambda: T.act(c_ex, "snooze", "new", None, 2)), "BAD_PAYLOAD"))
+    frappe.db.rollback()
+    a1 = as_user(OWNER, lambda: T.act(c_ex, "seen", "new"))
+    a2 = as_user(OWNER, lambda: T.act(c_ex, "mine", "new"))          # the second tap saw the old state
+    frappe.db.commit()
+    check("two_taps_the_second_gets_the_card_as_it_is", lambda: (a1["changed"] and not a2["changed"] and a2["card"]["state"] == "seen", f"{a1} {a2}"))
+    check("each_change_is_in_the_history", lambda: (bool(frappe.get_all("PARIS Team Card Event", filters={"card": c_ex, "event": "seen"})), ""))
+
+    # one failing check: failed, closes nothing, hides nothing
+    orig = TC.CHECKS["ST4"]
+    TC.CHECKS["ST4"] = lambda ctx: 1 / 0
+    try:
+        frappe.db.set_value("Bin", {"item_code": I1, "warehouse": WA}, "actual_qty", 1, update_modified=False)
+        r3 = as_user(OWNER, lambda: T.run_round("now", force=True))
+    finally:
+        TC.CHECKS["ST4"] = orig
+    frappe.db.commit()
+    st4 = next(x for x in r3["results"] if x["check_id"] == "ST4")
+    check("a_failing_check_is_failed_and_closes_nothing", lambda: (st4["outcome"] == "failed" and mine("ST4")[0].state != "closed", f"{st4} {mine('ST4')}"))
+    check("the_others_still_ran", lambda: (all(x["outcome"] != "failed" for x in r3["results"] if x["check_id"] != "ST4"), str(r3["results"])[:300]))
+    check("a_failed_round_is_never_all_fine", lambda: (r3["state"] != "all_fine", r3["state"]))
+
+    # put right: the standing cards close as solved; the stocktake card waits for the decision AND his look
+    frappe.db.set_value("POS Opening Entry", sh, "status", "Closed", update_modified=False)
+    frappe.db.set_value("PARIS Sync Issue", si.name, "status", "Resolved", update_modified=False)
+    as_user(OWNER, lambda: T.run_round("now", force=True))
+    frappe.db.commit()
+    for cid in ("EX2", "ST4", "RI4"):
+        check(f"{cid.lower()}_closes_when_put_right", lambda cid=cid: (mine(cid)[0].state == "closed" and "اتحل" in (mine(cid)[0].close_reason or ""), str(mine(cid))))
+    check("the_stocktake_card_waits_while_not_decided", lambda: (mine("ST1")[0].state != "closed", str(mine("ST1"))))
+    frappe.db.set_value("PARIS Stocktake", stk.name, "decided_on", frappe.utils.now(), update_modified=False)
+    as_user(OWNER, lambda: T.run_round("now", force=True))
+    frappe.db.commit()
+    check("decided_but_not_seen_stays_open", lambda: (mine("ST1")[0].state != "closed", str(mine("ST1"))))
+    as_user(OWNER, lambda: T.act(c_st, "seen", mine("ST1")[0].state))
+    frappe.db.commit()
+    check("decided_and_seen_closes", lambda: (mine("ST1")[0].state == "closed", str(mine("ST1"))))
+    as_user(OWNER, lambda: T.run_round("now", force=True))
+    frappe.db.commit()
+    check("a_closed_one_off_fact_never_comes_back", lambda: (len(mine("ST1")) == 1, str(mine("ST1"))))
+
+    # who
+    for who in ("sysmgr", "mgr", "cashier"):
+        check(f"{who}_reads_no_card", lambda who=who: (not as_user(U[who], lambda: frappe.get_list("PARIS Team Card", pluck="name"))
+                                                      and not as_user(U[who], lambda: frappe.get_list("PARIS Team Run", pluck="name")), ""))
+        check(f"{who}_gets_no_overview", lambda who=who: refused(lambda: as_user(U[who], lambda: T.overview()), "OWNER_ONLY"))
+        check(f"{who}_cannot_act", lambda who=who: refused(lambda: as_user(U[who], lambda: T.act(c_ex, "close", "seen", "TEST closing it now"))))
+    check("a_card_by_hand_is_refused", lambda: raises(lambda: frappe.get_doc({"doctype": "PARIS Team Card", "check_id": "EX1", "headline": "x",
+                                                                                "open_key": f"x{TAG}"}).insert(ignore_permissions=True), "TEAM_LOCKED"))
+    check("a_card_is_never_deleted", lambda: raises(lambda: frappe.get_doc("PARIS Team Card", c_ex).run_method("on_trash"), "TEAM_LOCKED"))
+    if OW.owner_account():
+        check("d036_administrator_refused_at_the_route", lambda: refused(lambda: T.refuse_request("Administrator", f"/api/resource/PARIS Team Card/{c_ex}", {}), "COMPANY_FIGURES"))
+        check("d036_administrator_refused_by_method", lambda: refused(lambda: T.refuse_request("Administrator", "/api/method/paris_erp.team.overview", {}), "COMPANY_FIGURES"))
+    check("the_morning_time_is_checked", lambda: raises(lambda: T.validate_settings(frappe._dict(get=lambda k: "06:00" if k == "team_round_time" else 0)), "BAD_PAYLOAD"))
+    check("nothing_is_sent", lambda: ((frappe.db.count("PARIS WhatsApp Message") if frappe.db.exists("DocType", "PARIS WhatsApp Message") else 0) == wa_, ""))
+    _info(json.dumps({"cards": frappe.db.count("PARIS Team Card", {"branch": WA})}))
+
+
+try:
+    run()
+except Exception as _e:  # noqa: BLE001
+    frappe.db.rollback()
+    _out("script_completed", False, _err(_e))
+finally:
+    frappe.set_user("Administrator")
+'''
+exec(compile(SRC, "paris_team_runtime", "exec"), {"__name__": "__paris_team__"})

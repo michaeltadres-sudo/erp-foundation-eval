@@ -56,7 +56,7 @@ def test_the_switch_and_the_round_time():
     lim = (APP / "limits.py").read_text(encoding="utf-8")
     assert '"team_enabled"' in lim[lim.index("OWNER_SETTINGS_FIELDS += "):]
     s = _fn(PY, "scheduled")
-    assert "team_enabled" in s and "round_due(" in s
+    assert "enabled()" in s and "round_due(" in s and '"team_enabled"' in _fn(PY, "enabled")
 
 
 def test_the_checks_use_their_screens_calculators():
@@ -68,8 +68,8 @@ def test_the_checks_use_their_screens_calculators():
 
 
 def test_one_round_at_a_time_and_one_failing_check_hides_nothing():
-    r = _fn(PY, "run_round")
-    assert "get_lock" in r and "savepoint" in r and "not_installed" in PY and "failed" in r
+    r = _fn(PY, "run_round") + _fn(PY, "_run_check")
+    assert "get_lock" in r and "savepoint" in r and "not_installed" in PY and '"failed"' in r
     up = _fn(PY, "_upsert")
     assert "for update" in up and "open_key" in up
     c = _fn(PY, "_close_gone")
