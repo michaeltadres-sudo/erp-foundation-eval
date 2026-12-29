@@ -200,6 +200,15 @@ def _body(OWNER, OW, T, TC):
     stk.name = f"TEST-TEAM-STK-{TAG}"
     stk.db_insert()
     frappe.db.set_value("Bin", {"item_code": I1, "warehouse": WA}, "actual_qty", -1, update_modified=False)
+    an = frappe.get_doc({"doctype": "PARIS Anomaly", "rule": "price_edited", "rule_label": "سعر اتعدل على الكاشير / Price edited at the till", "day": nowdate(),
+                         "branch": WA, "actor": U["cashier"], "anomaly_key": f"TEST-TEAM-{TAG}", "evidence": "TEST", "documents": "[]", "figures": "{}"})
+    an.name = f"TEST-TEAM-ANM-{TAG}"
+    an.db_insert()
+    if frappe.db.exists("DocType", "PARIS Transfer Suggestion"):
+        ts = frappe.get_doc({"doctype": "PARIS Transfer Suggestion", "status": "Open", "item_code": I1, "from_branch": WA, "to_branch": WA, "qty": 1,
+                             "reason_code": "TEST", "run_id": f"TEST-{TAG}"})
+        ts.name = f"TEST-TEAM-TRS-{TAG}"
+        ts.db_insert()
     si = frappe.get_doc({"doctype": "PARIS Sync Issue", "issue_type": "Error", "status": "Open", "pos_profile": PA, "message": f"TEST TEAM {TAG}"})
     si.name = f"TEST-TEAM-SYNC-{TAG}"
     si.db_insert()
@@ -212,7 +221,17 @@ def _body(OWNER, OW, T, TC):
         return frappe.get_all("PARIS Team Card", filters=f, fields=["name", "state", "occurrences", "close_reason", "kind", "severity"])
 
     r1 = as_user(OWNER, lambda: T.run_now())
-    check("a_round_runs_every_built_check", lambda: ({x["check_id"] for x in r1["results"]} == {"EX1", "EX2", "ST1", "ST4", "RI3", "RI4"}, str(r1)[:300]))
+    # D-072: step 3 adds ST3 (weekly, run when he asks), RI1 and RI5 to the built checks; the set grows, nothing else changes
+    check("a_round_runs_every_built_check", lambda: ({x["check_id"] for x in r1["results"]} == {"EX1", "EX2", "ST1", "ST4", "RI3", "RI4", "ST3", "RI1", "RI5"},
+                                                     str(r1)[:300]))
+    check("an_unusual_case_makes_one_card_per_branch_rule_and_day", lambda: (len(mine("RI1")) == 1 and mine("RI1")[0].severity == "High", str(mine("RI1"))))
+    check("open_transfer_suggestions_make_one_card", lambda: (len(frappe.get_all("PARIS Team Card", filters={"check_id": "ST3", "state": ["!=", "closed"]})) == 1, ""))
+    bk = __import__("paris_erp.owner_home", fromlist=["_backup"])._backup()
+    r5 = frappe.get_all("PARIS Team Card", filters={"check_id": "RI5", "state": ["!=", "closed"]}, fields=["name", "severity"])
+    check("an_old_or_missing_backup_makes_a_critical_card", lambda: ((len(r5) >= 1 and r5[0].severity == "Critical") if not bk["ok"] else True, f"{bk} {r5}"))
+    if r5:
+        check("the_backup_card_cannot_be_dismissed", lambda: raises(lambda: as_user(OWNER, lambda: T.act(r5[0].name, "dismiss", "new", "TEST reason text here")), "TEAM_STATE"))
+        frappe.db.rollback()
     check("an_old_open_shift_makes_one_card", lambda: (len(mine("EX2")) == 1 and mine("EX2")[0].severity == "High", str(mine("EX2"))))
     check("a_stocktake_difference_makes_one_card", lambda: (len(mine("ST1")) == 1 and mine("ST1")[0].kind == "O", str(mine("ST1"))))
     check("negative_stock_makes_one_card", lambda: (len(mine("ST4")) == 1, str(mine("ST4"))))

@@ -1,0 +1,64 @@
+"""TEAM-1 build step 3 (design 2.13 T1, the rest of it): the stock manager's open transfer suggestions (ST3, weekly on Saturday) and the
+risk manager's unusual cases (RI1, the F15 table, one card per branch, rule and day, except a rule whose own check is built: returns are
+RI3's, a repeated drawer difference FI1's and a branch-day discount SA2's) and the program's health (RI5, the backup's age as the owner home
+reads it; never dismissed). Each from the table or calculator its own screen reads. Still not built and said so: ST2 (dead stock, its
+calculator is heavy and weekly) and RI2 (the cashier comparison, AI-2 is not in this copy). Runtime: tests/paris/team_runtime_attacks.py."""
+import importlib.util
+import pathlib
+
+APP = pathlib.Path(__file__).resolve().parents[2] / "apps/paris_erp/paris_erp"
+CH = (APP / "team_checks.py").read_text(encoding="utf-8")
+PY = (APP / "team.py").read_text(encoding="utf-8")
+
+
+def L():
+    spec = importlib.util.spec_from_file_location("team_logic", APP / "team_logic.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def _fn(src, name):
+    s = src[src.index(f"def {name}("):]
+    return s[:s.index("\n\n\n")] if "\n\n\n" in s else s
+
+
+def test_the_new_checks_belong_to_their_managers():
+    t = L()
+    by = {m["id"]: m["checks"] for m in t.MANAGERS}
+    assert "ST3" in by["stock"] and "RI1" in by["risk"] and "RI5" in by["risk"]
+    assert "RI5" in t.NO_DISMISS
+
+
+def test_weekly_checks_run_on_saturday_or_when_he_asks():
+    t = L()
+    assert t.WEEKLY == {"ST3"}
+    assert t.due("ST3", 5, "morning") and not t.due("ST3", 0, "morning") and t.due("ST3", 2, "now")   # Monday is 0, Saturday 5
+    assert t.due("RI1", 0, "morning") and t.due("EX2", 3, "morning")
+    rr = _fn(PY, "run_round")
+    assert "L.due(check_id, getdate(ctx[\"today\"]).weekday(), kind)" in rr
+
+
+def test_ri1_leaves_to_each_built_check_its_own_rule():
+    t = L()
+    assert t.COVERED_BY == {"many_cancels": "RI3", "cash_diff_repeat": "FI1", "high_discount": "SA2"}
+    rules = ["dup_invoice", "high_discount", "many_cancels", "return_no_original", "below_cost", "price_edited", "cash_diff_repeat"]
+    assert t.ri1_rules(rules, {"RI3", "RI1"}) == ["dup_invoice", "high_discount", "return_no_original", "below_cost", "price_edited", "cash_diff_repeat"]
+    assert t.ri1_rules(rules, {"RI3", "FI1", "SA2"}) == ["dup_invoice", "return_no_original", "below_cost", "price_edited"]
+    assert t.ri1_severity("price_edited") == "High" and t.ri1_severity("after_close") == "High" and t.ri1_severity("dup_invoice") == "Medium"
+
+
+def test_the_checks_read_their_screens_sources():
+    ri1 = _fn(CH, "ri1")
+    assert '"PARIS Anomaly"' in ri1 and "AL.RULE" in ri1 and "L.ri1_rules(" in ri1 and "started_on" in ri1
+    assert 'AL.RULE[r.rule]["cost"]' in ri1 and "amount=None" in ri1           # a cost rule's figure stays off the card
+    st3 = _fn(CH, "st3")
+    assert '"PARIS Transfer Suggestion"' in st3 and '"status": "Open"' in st3
+    ri5 = _fn(CH, "ri5")
+    assert "OH._backup()" in ri5 and '"Critical"' in ri5 and '"PARIS Backup Run"' in ri5 and '"Failed"' in ri5
+    assert "MON-1" in ri5                                                    # the health events are not in this copy: said in the notes
+    for c in ("ST3", "RI1", "RI5"):
+        assert f'"{c}": {c.lower()}' in CH
+    assert '"RI1": "PARIS Anomaly"' in CH and '"ST3": "PARIS Transfer Suggestion"' in CH
+    assert '"PARIS Anomaly"' in PY[PY.index("EVIDENCE_DOCTYPES = ("):].split(")")[0]
+    assert '"PARIS Transfer Suggestion"' in PY[PY.index("EVIDENCE_DOCTYPES = ("):].split(")")[0]
