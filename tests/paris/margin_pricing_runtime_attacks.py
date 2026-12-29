@@ -126,10 +126,13 @@ def _run():
     def receipt(submit=True):
         d = frappe.get_doc({"doctype": "Purchase Receipt", "supplier": sup, "company": company, "set_warehouse": wh, "posting_date": frappe.utils.today(),
                             "items": [{"item_code": it["a"], "qty": 2, "rate": 100, "warehouse": wh}, {"item_code": it["b"], "qty": 1, "rate": 40, "warehouse": wh}]})
-        if frappe.db.has_column("Purchase Receipt Item", "paris_season") and frappe.db.exists("DocType", "PARIS Season"):
-            s = frappe.get_all("PARIS Season", filters={"enabled": 1}, pluck="name", limit=1)
+        if frappe.db.exists("DocType", "PARIS Season"):          # F1 (D-079): every purchase line carries a season, as a real one does
+            if not frappe.db.exists("PARIS Season", "Summer 2097"):
+                frappe.get_doc({"doctype": "PARIS Season", "season_type": "Summer", "year": 2097, "season_name": "Summer 2097", "enabled": 1,
+                                "start_date": str(frappe.utils.add_days(frappe.utils.today(), -60)),
+                                "end_date": str(frappe.utils.add_days(frappe.utils.today(), 300))}).insert(ignore_permissions=True)
             for r in d.items:
-                r.paris_season = s[0] if s else None
+                r.paris_season = "Summer 2097"
         d.insert(ignore_permissions=True)
         if submit:
             d.submit()
