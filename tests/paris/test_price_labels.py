@@ -68,4 +68,4 @@ def test_the_page_and_the_menu():
     assert "/api/method/paris_erp.price_labels.print_price_change?" in js and "encodeURIComponent" in js
     menu = (APP / "menu_logic.py").read_text(encoding="utf-8")
     line = [x for x in menu.splitlines() if '"paris-price-labels"' in x][0]
-    assert '"stock", "k"' in line and "(O, M)" in line
+    assert '"stock", None' in line and "(O, M)" in line

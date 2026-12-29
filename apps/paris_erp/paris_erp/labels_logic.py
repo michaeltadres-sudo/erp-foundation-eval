@@ -224,3 +224,53 @@ def page_html(labels, w, h, title="Labels", fragment=False, notes=""):
         return f"<style>{css}</style>{body}"
     bar = f'<div class="noprint">{escape(title)}: {len(labels)} label(s), {w:g} x {h:g} mm. <button onclick="window.print()">Print</button> {escape(notes)}</div>'
     return f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{escape(title)}</title><style>{css}</style></head><body>{bar}{body}</body></html>'
+
+
+# ---------------------------------------------------------------- D-146 a new label when a price changes
+PRICE_DAYS_DEFAULT = 7
+PRICE_DAYS_MAX = 90
+
+
+def _day(v):
+    import datetime as _dt
+    if v in (None, ""):
+        return None
+    if isinstance(v, _dt.datetime):
+        return v.date()
+    if isinstance(v, _dt.date):
+        return v
+    return _dt.date.fromisoformat(str(v)[:10])
+
+
+def price_since(text, today):
+    """The first day of the price changes to label: 7 days back by default (today included); never after today, at most 90 days back."""
+    import datetime as _dt
+    today = _day(today)
+    if text in (None, ""):
+        return today - _dt.timedelta(days=PRICE_DAYS_DEFAULT)
+    try:
+        d = _day(text)
+    except ValueError:
+        raise LabelError("the day is YYYY-MM-DD") from None
+    if d > today:
+        raise LabelError("the day is after today")
+    if (today - d).days > PRICE_DAYS_MAX:
+        raise LabelError(f"at most {PRICE_DAYS_MAX} days back")
+    return d
+
+
+def price_changed_codes(rows, since, today):
+    """Item Price rows of the branch's selling price list -> the item codes whose piece price was added or changed on or after since, or starts
+    then (valid_from), and not after today. A customer's or a batch's own price is not a shelf price."""
+    since, today = _day(since), _day(today)
+    out = set()
+    for r in rows or []:
+        if r.get("customer") or r.get("batch_no"):
+            continue
+        vf = _day(r.get("valid_from"))
+        if vf and vf > today:
+            continue
+        touched = [x for x in (_day(r.get("creation")), _day(r.get("modified")), vf) if x]
+        if any(since <= x <= today for x in touched):
+            out.add(r["item_code"])
+    return out
