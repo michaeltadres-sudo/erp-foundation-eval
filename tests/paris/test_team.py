@@ -134,3 +134,11 @@ def test_ci_role_screens_stays_the_last_before_request():
     blk = HOOKS[HOOKS.index("# TEAM-1"):]
     assert 'before_request.append("paris_erp.team.before_request")' not in blk
     assert 'before_request.insert(before_request.index("paris_erp.role_screens.before_request")' in blk
+
+
+def test_ci_52613577460_fixes():
+    # the screen's cards are read as attributes (_card_out), so the ranked rows stay frappe._dict
+    assert "L.rank([frappe._dict(r) for r in open_rows]" in _fn(PY, "overview")
+    # a round he asks for has its own key: Frappe stores an empty Data as "", so two "now" rounds with no key were one unique value
+    rr = _fn(PY, "run_round")
+    assert 'key = f"{kind}|{ctx[\'today\']}" if kind == "morning" else f"{kind}|{ctx[\'as_of\']}|{frappe.generate_hash(length=8)}"' in rr
