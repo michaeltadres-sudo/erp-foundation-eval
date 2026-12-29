@@ -216,6 +216,7 @@ def _body(OWNER, OW, T, TC):
     cl.db_insert()
     det = frappe.get_doc({"doctype": "POS Closing Entry Detail", "parent": cl.name, "parenttype": "POS Closing Entry", "parentfield": "payment_reconciliation",
                           "idx": 1, "mode_of_payment": "Cash", "opening_amount": 0, "expected_amount": 1000, "closing_amount": 750})
+    det.creation = det.modified = cl.creation          # a real child row carries its parent's stamp (daily_report._trusted_children checks it)
     det.db_insert()
     cq = frappe.get_doc({"doctype": "PARIS Cheque", "direction": "Issued", "party_type": "Supplier", "party": sup[0] if sup else "TEST", "company": COMPANY,
                          "branch": WA, "amount": 1500, "cheque_no": f"T{TAG}", "bank_name": "TEST BANK", "cheque_date": str(add_days(nowdate(), 1)),
@@ -232,7 +233,12 @@ def _body(OWNER, OW, T, TC):
                               "schedule_date": str(add_days(nowdate(), 7)), "set_warehouse": WA, "paris_auto_po": f"TEST-{TAG}",
                               "items": [{"item_code": I1, "qty": 1, "rate": 10, "warehouse": WA, "schedule_date": str(add_days(nowdate(), 7))}]})
         pod.flags.ignore_permissions = True
-        pod.insert()
+        from paris_erp import auto_po as AP
+        AP._SANCTIONED.add(id(pod))          # as the feature's own draft does (auto_po._draft; t29 the same)
+        try:
+            pod.insert()
+        finally:
+            AP._SANCTIONED.discard(id(pod))
         po = pod.name
         frappe.db.sql("update `tabPurchase Order` set `creation` = %s where `name` = %s", (add_days(nowdate(), -3) + " 09:00:00", po))
     si = frappe.get_doc({"doctype": "PARIS Sync Issue", "issue_type": "Error", "status": "Open", "pos_profile": PA, "message": f"TEST TEAM {TAG}"})
@@ -386,6 +392,13 @@ except Exception as _e:  # noqa: BLE001
 finally:
     frappe.set_user("Administrator")
     try:
+        # the test's own facts leave nothing open for the suites after it (review 1 #5): its cheque, obligation, closing and draft order
+        frappe.db.sql("update `tabPARIS Cheque` set `status` = 'Cancelled' where `name` like 'TEST-TEAM-CQ-%%'")
+        frappe.db.sql("update `tabPARIS Obligation` set `status` = 'Cancelled' where `name` like 'TEST-TEAM-OB-%%'")
+        frappe.db.sql("update `tabPOS Closing Entry` set `docstatus` = 2, `status` = 'Cancelled' where `name` like 'TEST-TEAM-CL-%%'")
+        for n in frappe.get_all("Purchase Order", filters={"docstatus": 0, "paris_auto_po": ["like", "TEST-%"]}, pluck="name"):
+            frappe.db.sql("delete from `tabPurchase Order Item` where `parent` = %s", (n,))
+            frappe.db.sql("delete from `tabPurchase Order` where `name` = %s", (n,))
         frappe.db.sql("update `tabPARIS Transfer Suggestion` set `status` = 'Superseded' where `run_id` like 'TEST-%%' and `status` = 'Open'")
         frappe.db.commit()
     except Exception:  # noqa: BLE001

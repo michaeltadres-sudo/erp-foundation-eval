@@ -49,3 +49,14 @@ def test_each_check_reads_its_screens_core():
 def test_ri1_leaves_the_repeated_drawer_difference_to_fi1():
     t = L()
     assert "cash_diff_repeat" not in t.ri1_rules(["cash_diff_repeat", "dup_invoice"], {"FI1", "RI1"})
+
+
+def test_review_1_fixes():
+    fi6 = _fn(CH, "fi6")
+    assert "OBL.effective_days(r.reminder_days, default)" in fi6 and "OBL.MAX_REMINDER_DAYS" in fi6        # 3: each obligation's own days
+    assert '"overdue": "/app/query-report/PARIS Overdue Receivables"' in CH                                # 4: the PARIS figures
+    fi4 = _fn(CH, "fi4")
+    assert "new or up 10 %" in fi4                                                                       # 4: the tell-again rule says when
+    fi3 = _fn(CH, "fi3")
+    assert "من غير فرع" in fi3 and "فات معاده" in fi3                                                     # 6: wording
+    assert "من غير فرع" in _fn(CH, "fi4")
