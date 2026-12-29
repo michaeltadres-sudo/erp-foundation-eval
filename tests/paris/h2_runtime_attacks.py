@@ -459,10 +459,18 @@ def run():
         empty = os.path.join(tmp, "empty")
         os.makedirs(empty, exist_ok=True)
 
+        only = os.path.join(tmp, "only_receipt")
+        os.makedirs(os.path.dirname(os.path.join(only, rel)), exist_ok=True)
+        shutil.copyfile(os.path.join(site_dir, rel), os.path.join(only, rel))
+
         def not_blind():
+            # D-072 (CI 52593427086): the answer names at most 200 missing files, so on a CI site with more than 200 rows the receipt may be
+            # counted but not named; the receipt's own effect is proven instead: a root holding only its bytes misses exactly one file less
             neg = B3.files_check(rdb, empty)
+            one = B3.files_check(rdb, only)
             pos = B3.files_check(rdb, site_dir)
-            return neg["result"] == "FAIL" and fdoc in neg["bad"] and pos["result"] in ("PASS", "WARN") and fdoc not in pos["bad"], (neg["result"], neg["count"], pos["result"])
+            return (neg["result"] == "FAIL" and (fdoc in neg["bad"] or neg["count"] > len(neg["bad"])) and one["count"] == neg["count"] - 1
+                    and fdoc not in one["bad"] and pos["result"] in ("PASS", "WARN") and fdoc not in pos["bad"]), (neg["result"], neg["count"], one["count"], pos["result"])
         check("files_check_is_not_blind_it_fails_without_the_bytes_and_passes_with_them", not_blind)
         # ======================================================== INT-H2 I1-I4 on the same restored site
         def _at(root, v):
