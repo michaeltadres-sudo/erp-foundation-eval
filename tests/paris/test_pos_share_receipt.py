@@ -1,0 +1,55 @@
+"""Selling from the phone, step 2: printing from the phone (owner 26 Dec). A phone has no receipt printer plugged into it, so the customer's
+copy also becomes a PICTURE drawn on the phone itself (a canvas, no library, offline too) that the cashier sends with the phone's own share
+sheet: to the customer on WhatsApp, or to the printer's own app (most small Bluetooth receipt printers take a picture from the share sheet).
+Nothing is sent by the program: the cashier picks where it goes. The picture holds what the paper copy holds (receiptRows, the same rc),
+at the paper's width (80 mm = 576 dots, 58 mm = 384). A phone that cannot share files saves the picture instead."""
+import json
+
+from pos_pure_js import page, run
+
+RC = {"shop": "PARIS Beni Mazar", "kindLabel": "فاتورة بيع", "number": "ACC-SINV-2026-00042", "date": "2026-12-29 20:10", "cashier": "Mona",
+      "invoice": "ACC-SINV-2026-00042", "customer": {"name": "Sara", "phone": "01000000000"},
+      "lines": [{"title": "جاكيت أسود L", "qty": 1, "price": 500, "unit": 450, "discText": "خصم 10%", "sp": "Hoda"},
+                {"title": "بلوزة", "qty": 2, "price": 200, "unit": 200, "sp": "Hoda"}],
+      "sums": {"list": 900, "lineDisc": 50}, "total": 850, "totalLabel": "الإجمالي",
+      "payments": [{"label": "نقدي", "amount": 900}], "change": 50,
+      "receipt": {"width": "80", "policy": "الاستبدال خلال 14 يوم"}, "legal": {"tax_id": "123"}}
+
+
+def rows(rc):
+    return run(f"receiptRows({json.dumps(rc, ensure_ascii=False)})")
+
+
+def test_the_picture_holds_what_the_paper_holds():
+    r = rows(RC)
+    text = json.dumps(r, ensure_ascii=False)
+    for want in ("PARIS", "PARIS Beni Mazar", "فاتورة بيع", "ACC-SINV-2026-00042", "Sara", "جاكيت أسود L", "خصم 10%", "بلوزة", "الإجمالي", "850",
+                 "نقدي", "900", "الباقي للعميل", "50", "البيّاع: Hoda", "شكرًا لزيارتكم", "الاستبدال خلال 14 يوم"):
+        assert want in text, want
+    bc = [x for x in r if x.get("kind") == "barcode"]
+    assert bc and bc[0]["text"] == "2026-00042"        # the same code the paper prints (the series' fixed start left out)
+
+
+def test_lines_and_totals_are_pairs():
+    r = rows(RC)
+    pairs = [(x["a"], x["b"]) for x in r if x.get("kind") == "pair"]
+    assert ("الإجمالي", "850") in pairs and ("الباقي للعميل", "50") in pairs
+    assert any(a.startswith("جاكيت أسود L") and "450" in b for a, b in pairs)
+
+
+def test_the_paper_width():
+    assert run(f"receiptPictureWidth({json.dumps(RC['receipt'])})") == 576
+    assert run('receiptPictureWidth({"width": "58"})') == 384
+
+
+def test_sharing_is_the_cashiers_choice_and_works_offline():
+    js = page()
+    f = js[js.index("async function shareReceipt("):]
+    f = f[:f.index("\n\t}\n") + 3]
+    assert "navigator.canShare" in f and "navigator.share(" in f and "new File(" in f and "image/png" in f
+    assert 'direction = "rtl"' in js[js.index("function drawReceipt("):]
+    assert "download" in f                                   # a phone that cannot share files saves the picture
+    assert "pos(" not in f and "frappe.call" not in f and "frappe.xcall" not in f      # drawn and shared on the phone: no server call
+    assert "AbortError" in f                                 # the cashier closing the share sheet is no error
+    for b in ("pp-done-share", "pp-ret-share", "pp-ex-share"):
+        assert f'id="{b}"' in js, b
