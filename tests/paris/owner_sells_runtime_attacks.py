@@ -175,7 +175,7 @@ def _run():
         p.paris_limit_change_reason = f"TEST OWS second branch profile for the runtime run {TAG}"
         p.insert(ignore_permissions=True)
         return p.name
-    PB = as_user(OWNER, make_profile_b)
+    as_user(OWNER, make_profile_b)
     frappe.db.commit()
 
     def sale(profile):

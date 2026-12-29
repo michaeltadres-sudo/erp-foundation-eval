@@ -7,13 +7,10 @@ a report recreates the row a restored backup removed, and it is not pending agai
 NOT TESTED here: the server's service itself (install, backup, going back): no workflow runs the trial server set-up (see DUET_NOW).
 Fake data only. Script shape: one raw string run by exec() in a fresh namespace."""
 SRC = r'''
-import json
 import re
 import secrets
-import uuid
 
 import frappe
-from frappe.utils import cint
 
 SYS = "trial_update"
 COMPANY = "TEST PARIS GROUP"
@@ -160,14 +157,26 @@ def _run():
             _out("request_is_logged", bool(req) and bool(frappe.get_all("PARIS Audit Log", filters={"event": "update_requested", "reference_name": req}, limit=1)), "")
             p = TU.pending()
             _out("service_sees_the_request", p.get("request") == req and p.get("commit") == C2, str(p))
+            # the server thread's real run (29 Dec): the site's own time was sent without a zone, every press looked 2 hours old/new (EXPIRED)
+            import datetime as _d
+            from zoneinfo import ZoneInfo
+            from frappe.utils import get_system_timezone
+            stored = frappe.db.get_value(DT, req, "requested_at")
+            sent = _d.datetime.fromisoformat(p.get("requested_at") or "1970-01-01")
+            want = frappe.utils.get_datetime(stored).replace(tzinfo=ZoneInfo(get_system_timezone()))
+            _out("pending_time_is_utc_with_its_zone", sent.tzinfo is not None and sent.utcoffset() == _d.timedelta(0) and abs((sent - want).total_seconds()) < 1,
+                 f"sent={p.get('requested_at')} stored={stored} tz={get_system_timezone()}")
             ok, r = attempt(CA, lambda: TU.request_update(C2, pwd))
             _out("cashier_cannot_ask", not ok and "OWNER_ONLY" in str(r), str(r))
             if req:
                 TU.report({"request": req, "commit": C2, "state": "running", "code": None, "detail": "", "at": "2026-12-29T10:01:00"})
                 _out("pending_empty_while_running", TU.pending() == {"request": None}, str(TU.pending()))
-                TU.report({"request": req, "commit": C2, "state": "done", "code": "OK", "detail": "fine", "at": "2026-12-29T10:05:00", "installed": C2})
+                TU.report({"request": req, "commit": C2, "state": "done", "code": "OK", "detail": "fine", "at": "2026-12-29T10:05:00+00:00", "installed": C2})
+                fin = frappe.db.get_value(DT, req, "finished_at")
+                exp = _d.datetime(2026, 12, 29, 10, 5, tzinfo=_d.timezone.utc).astimezone(ZoneInfo(get_system_timezone())).replace(tzinfo=None)
+                _out("report_time_in_utc_is_stored_as_site_time", frappe.utils.get_datetime(fin) == exp, f"stored={fin} want={exp}")
                 m1 = frappe.db.get_value(DT, req, "modified")
-                TU.report({"request": req, "commit": C2, "state": "done", "code": "OK", "detail": "fine", "at": "2026-12-29T10:05:00", "installed": C2})
+                TU.report({"request": req, "commit": C2, "state": "done", "code": "OK", "detail": "fine", "at": "2026-12-29T10:05:00+00:00", "installed": C2})
                 m2 = frappe.db.get_value(DT, req, "modified")
                 _out("same_report_twice_changes_nothing", m1 == m2, f"{m1} {m2}")
                 ok, r = attempt(OWNER, lambda: TU.status())

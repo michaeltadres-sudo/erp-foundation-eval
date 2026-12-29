@@ -8,13 +8,10 @@ rest; each page's own server answers the branch manager for his branch and refus
 refused every figure page and see their own attendance. Fake data only (two TEST branches, TEST users and employees). Script shape: one raw string
 run by exec() in a fresh namespace."""
 SRC = r'''
-import json
 import re
 import secrets
-import uuid
 
 import frappe
-from frappe.utils import cint
 
 SYS = "d143"
 COMPANY = "TEST PARIS GROUP"

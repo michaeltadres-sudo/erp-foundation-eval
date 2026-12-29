@@ -23,7 +23,7 @@ import secrets
 import uuid
 
 import frappe
-from frappe.utils import add_days, cint, get_datetime, now_datetime, nowdate
+from frappe.utils import add_days, cint, get_datetime, nowdate
 
 SYS = "late_close"
 COMPANY = "TEST PARIS GROUP"
