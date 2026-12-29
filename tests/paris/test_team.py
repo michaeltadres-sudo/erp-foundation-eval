@@ -126,3 +126,10 @@ def test_review_2_fixes():
     assert "pymysql" not in PY and "except frappe.UniqueValidationError" in rr     # 4
     f = {x["fieldname"] for x in _dt("paris_team_card")["fields"]}
     assert "muted_on" in f
+
+
+def test_ci_role_screens_stays_the_last_before_request():
+    # paris-features 52593427086, f36 hook_before_request_last: the simple screens' check must run last; the team's guard goes before it
+    blk = HOOKS[HOOKS.index("# TEAM-1"):]
+    assert 'before_request.append("paris_erp.team.before_request")' not in blk
+    assert 'before_request.insert(before_request.index("paris_erp.role_screens.before_request")' in blk
