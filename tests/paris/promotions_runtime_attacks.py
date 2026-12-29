@@ -222,10 +222,11 @@ def _run():
     base = frappe.get_all("Customer", fields=["customer_group", "territory"], filters={"customer_group": ["is", "set"], "territory": ["is", "set"]}, limit=1)[0]
     walk = make_customer("WALKIN", base)
     WA, WB = make_warehouse("WA"), make_warehouse("WB")
-    U = {"cashier": make_user("cash", ["PARIS Cashier"]), "sysmgr": make_user("sys", ["System Manager"])}
+    U = {"cashier": make_user("cash", ["PARIS Cashier"]), "cashier_b": make_user("cashb", ["PARIS Cashier"]), "sysmgr": make_user("sys", ["System Manager"])}
     OWNER = OW.owner_account() or "Administrator"
     PA = as_user(OWNER, lambda: make_profile("PA", WA, [U["cashier"]], walk))
-    as_user(OWNER, lambda: make_profile("PB", WB, [U["sysmgr"]], walk))
+    # D-072: D-032 refuses a System Manager on a till's user list, so the second till gets its own cashier; the System Manager stays off the tills
+    as_user(OWNER, lambda: make_profile("PB", WB, [U["cashier_b"]], walk))
     G1, G2 = make_group("JACKETS"), make_group("DRESSES")
     I1, I2, I3, IF = make_item("I1", G1), make_item("I2", G2), make_item("I3", G2), make_item("IF", G1, price=100, cost=95)
     receive(WA, [(I1, 20), (I2, 20), (I3, 20)])

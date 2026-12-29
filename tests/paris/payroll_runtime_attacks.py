@@ -228,8 +228,13 @@ def _run():
     G = make_group("ALL")
     I1 = make_item("I1", G)
     receive(WA, [(I1, 50)])
-    E = {"seller": make_employee("SELLER", U["seller"]), "mgr_a": make_employee("MGRA", U["mgr_a"]), "other": make_employee("OTHER")}
+    # D-072: a till user cannot be linked to an Employee by its login (ERPNext then gives the login the Employee role, which D-032 refuses on a till),
+    # so the employees are linked through their salesperson (Sales Person.employee), as payroll._emp_users / _emp_branch read them
+    E = {"seller": make_employee("SELLER"), "mgr_a": make_employee("MGRA"), "other": make_employee("OTHER")}
     sp = as_user(OWNER, lambda: ST.save_sales_person(f"TEST PAY seller {TAG}", WA, user=U["seller"]))["name"]
+    sp_m = as_user(OWNER, lambda: ST.save_sales_person(f"TEST PAY manager {TAG}", WA, user=U["mgr_a"]))["name"]
+    frappe.db.set_value("Sales Person", sp, "employee", E["seller"])
+    frappe.db.set_value("Sales Person", sp_m, "employee", E["mgr_a"])
     # review 1 #4: the commission is F5's, from the salesperson's own rule (here 1 EGP a piece)
     as_user(OWNER, lambda: ST.set_commission_rule(sp, "Per Piece", 1, f"TEST PAY {TAG} one pound for every piece sold"))
     open_shift(U["cashier"], PA)
