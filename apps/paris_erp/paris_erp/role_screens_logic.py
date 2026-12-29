@@ -50,17 +50,21 @@ _BRANCH_STOCK = frozenset({"Stock Entry", "Delivery Note", "Sales Order", "Stock
 # role -> what it reaches: whole modules, single doctypes, report modules / reports, desk pages
 SCOPE = {
     CASHIER: {"modules": frozenset(), "doctypes": COMMON_DOCTYPES | _SALE, "report_modules": frozenset(), "reports": frozenset(),
-              "pages": frozenset({"paris-pos"})},
+              "pages": frozenset({"paris-pos", "paris-attendance"})},      # D-143: his own attendance
     MANAGER: {"modules": frozenset(), "doctypes": COMMON_DOCTYPES | _SALE | _BRANCH_STOCK, "report_modules": frozenset(), "reports": frozenset(),
-              "pages": frozenset({"paris-pos", "paris-approvals", "paris-cash-handover"})},
+              # D-143 (owner, 25 Dec 2026): the daily report, damaged goods, month close, his branch's ranking card, attendance (each page's own server
+              # rules keep him on his own branch)
+              "pages": frozenset({"paris-pos", "paris-approvals", "paris-cash-handover", "paris-daily-report", "paris-damaged", "paris-month-close",
+                                  "paris-branch-rank", "paris-attendance"})},
     KEEPER: {"modules": frozenset({"Stock"}), "doctypes": COMMON_DOCTYPES, "report_modules": frozenset({"Stock"}), "reports": frozenset(),
              "pages": frozenset()},
     ACCOUNTANT: {"modules": frozenset({"Accounts"}),
                  "doctypes": COMMON_DOCTYPES | _SALE | _BRANCH_STOCK | {"Supplier", "Supplier Group", "Purchase Order", "Employee", "Bank",
                                                                         "Bank Account", "Bank Account Type"},
                  "report_modules": frozenset({"Accounts", "Selling", "Buying", "Stock"}), "reports": frozenset(),
-                 "pages": frozenset({"paris-cash-handover"})},
-    SALES: {"modules": frozenset(), "doctypes": COMMON_DOCTYPES, "report_modules": frozenset(), "reports": frozenset(), "pages": frozenset()},
+                 "pages": frozenset({"paris-cash-handover", "paris-damaged", "paris-month-close", "paris-attendance"})},      # D-143
+    SALES: {"modules": frozenset(), "doctypes": COMMON_DOCTYPES, "report_modules": frozenset(), "reports": frozenset(),
+            "pages": frozenset({"paris-attendance"})},      # D-143: his own attendance
 }
 ALWAYS_PAGES = frozenset({"paris-home", "print"})
 HOME_PAGE = "paris-home"
