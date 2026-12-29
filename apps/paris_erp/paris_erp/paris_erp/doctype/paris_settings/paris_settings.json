@@ -1377,6 +1377,36 @@
    "fieldtype": "Currency",
    "label": "Exchange cash back without approval",
    "description": "D-131: cash back on an exchange for a cheaper piece above this amount needs the branch manager's approval. 0 or empty = 500 (proposed default). Owner only, logged with a reason."
+  },
+  {
+   "fieldname": "receipt_section",
+   "fieldtype": "Section Break",
+   "label": "The customer's copy (D-145 item 5) / نسخة العميل",
+   "permlevel": 1,
+   "collapsible": 1
+  },
+  {
+   "fieldname": "receipt_policy",
+   "fieldtype": "Small Text",
+   "label": "Exchange policy printed on the copy / سياسة الاستبدال على الوصل",
+   "permlevel": 1,
+   "description": "D-145 item 5: printed at the foot of every customer copy, as typed. Empty prints nothing. The text is the owner's. Owner only, with a new reason (limit_change_reason), logged before and after."
+  },
+  {
+   "fieldname": "receipt_logo",
+   "fieldtype": "Attach Image",
+   "label": "Logo on the copy / اللوجو",
+   "permlevel": 1,
+   "description": "D-145 item 5: a PUBLIC file of this site (/files/...); a private file or another site's address is not printed. Empty: the name PARIS only. Owner only, with a reason, logged."
+  },
+  {
+   "fieldname": "receipt_width",
+   "fieldtype": "Select",
+   "label": "Paper width (mm) / عرض الورق",
+   "options": "80\n58",
+   "default": "80",
+   "permlevel": 1,
+   "description": "D-145 item 5: 80 mm or 58 mm thermal paper. Owner only, with a reason, logged."
   }
  ],
  "hide_toolbar": 0,

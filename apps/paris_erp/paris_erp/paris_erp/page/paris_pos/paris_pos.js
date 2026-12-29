@@ -369,6 +369,76 @@
 		const u = [...new Set((names || []).filter(Boolean))];
 		return { once: u.length === 1 ? u[0] : "", perLine: u.length > 1 };
 	}
+	// D-145 item 5: the invoice number as a Code 128 barcode (code set B, printable ASCII): bar and space widths of each value 0..106
+	const C128 = ("212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 " +
+		"223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 " +
+		"132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 " +
+		"331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 " +
+		"241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 " +
+		"131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112").split(" ");
+	function code128(text) {
+		const s = text == null ? "" : String(text);
+		if (!s || s.length > 40 || /[^\x20-\x7e]/.test(s)) return null;
+		const values = [104];
+		for (const ch of s) values.push(ch.charCodeAt(0) - 32);
+		const check = values.reduce((a, v, i) => a + v * (i || 1), 0) % 103;
+		values.push(check, 106);
+		return { values, widths: values.map((v) => C128[v]).join("") };
+	}
+	function barcodeSvg(text, height) {
+		const c = code128(text);
+		if (!c) return "";
+		const h = Number(height) > 0 ? Number(height) : 40,
+			q = 10;
+		let x = q,
+			bars = "";
+		c.widths.split("").forEach((n, i) => {
+			if (i % 2 === 0) bars += `<rect x="${x}" y="0" width="${n}" height="${h}"/>`;
+			x += Number(n);
+		});
+		return `<svg class="rc-bc" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x + q} ${h}" preserveAspectRatio="none" shape-rendering="crispEdges">${bars}</svg>`;
+	}
+	// the printed code leaves out the series' fixed start (ACC-SINV-), so the bars stay wide enough on 58 mm paper; a scan puts it back
+	const INV_PREFIX = "ACC-SINV-";
+	function barcodeText(invoice) {
+		const s = String(invoice || "");
+		return s.startsWith(INV_PREFIX) ? s.slice(INV_PREFIX.length) : s;
+	}
+	function invoiceFromScan(code) {
+		const s = String(code == null ? "" : code).trim();
+		if (!s || s.length > 60 || !/^[A-Za-z0-9][A-Za-z0-9.\/_-]*$/.test(s)) return null;
+		if (s.startsWith(INV_PREFIX)) return s;
+		return /^(RET-)?\d{4}-\d{3,}$/.test(s) ? INV_PREFIX + s : s;
+	}
+	// a logo of this site only (a public file), never another site's address or a private file
+	function logoUrl(v) {
+		const s = String(v || "").trim();
+		return /^\/files\/[A-Za-z0-9 ._()\-\u0600-\u06ff]+$/.test(s) && !s.includes("..") ? s : "";
+	}
+	// D-145 item 4: what a scan does where the cashier is
+	function scanRoute(st) {
+		if (st.done) return st.item ? "new_then_add" : st.invoice ? "new_then_invoice" : "not_found";
+		if (st.ret) return st.item ? "return_box_item" : st.invoice ? "return_box" : "not_found";
+		if (st.exch) {
+			if (st.exchOff && st.item) return "exchange_piece";
+			if (st.item) return "add";
+			return st.invoice ? "exchange_box" : "not_found";
+		}
+		if (st.grid) return st.item ? "add" : "not_found";
+		if (st.other) return "refuse";
+		if (st.item) return "add";
+		return st.invoice ? "invoice" : "not_found";
+	}
+	// the last salesperson stays on the next invoice while the branch still lists him
+	function keepSp(last, people) {
+		return last && (people || []).some((p) => p.sales_person === last) ? last : null;
+	}
+	// card in one tap: a non-cash way tapped while the payment holds only the screen's own untouched cash line takes its place, for the whole amount
+	function oneTapRows(rows, mode, type, total) {
+		const r = rows || [];
+		if (r.length !== 1 || !r[0].auto || r[0].type !== "Cash" || type === "Cash" || !(Number(total) > 0)) return null;
+		return [{ mode, type, amount: Number(total), auto: false }];
+	}
 	// the customer's copy (80 mm paper, the view on the screen, return / exchange copies and reprints): rc is built by the screen
 	function receiptHtml(rc) {
 		const sp = spPlacement((rc.lines || []).map((l) => l.sp));
@@ -376,8 +446,12 @@
 		const cust = rc.customer || {};
 		const sums = rc.sums || {};
 		const legal = legalParts(rc.legal);
+		const rs = rc.receipt || {};
+		const logo = logoUrl(rs.logo);
+		const policy = String(rs.policy == null ? "" : rs.policy).trim();
+		const bc = rc.invoice ? barcodeSvg(barcodeText(rc.invoice)) : "";
 		return `
-<div class="rc-head"><b>PARIS</b><div>${esc(rc.shop || "")}</div></div>
+<div class="rc-head">${logo ? `<img class="rc-logo" src="${esc(logo)}" alt="">` : ""}<b>PARIS</b><div>${esc(rc.shop || "")}</div></div>
 <div class="rc-kind">${esc(rc.kindLabel || "")}</div>
 <div>${esc(rc.number || "")}</div>
 <div>${esc(rc.date || "")}${rc.cashier ? " — " + esc(rc.cashier) : ""}</div>
@@ -405,7 +479,9 @@ ${rc.change ? row("الباقي للعميل", fmt(rc.change)) : ""}
 ${rc.unpaid ? row("المتبقي آجل على العميل", fmt(rc.unpaid)) : ""}
 ${sp.once ? `<div class="rc-sp">البيّاع: ${esc(sp.once)}</div>` : ""}
 ${rc.note ? `<div class="rc-note">${esc(rc.note)}</div>` : ""}
+${bc ? `<div class="rc-bcwrap">${bc}<div class="rc-bcnum">${esc(barcodeText(rc.invoice))}</div></div>` : ""}
 <div class="rc-foot">شكرًا لزيارتكم</div>
+${policy ? `<div class="rc-policy">${esc(policy).replace(/\n/g, "<br>")}</div>` : ""}
 ${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` : ""}`;
 	}
 	// INV pure end
@@ -1002,6 +1078,7 @@ ${(mine.branches_without || []).map((b) => `<button class="pp-btn pp-big pp-owne
 <footer class="pp-paybar">
   <button class="pp-btn pp-hidden" id="pp-pay-cancel">رجوع</button>
   <button class="pp-btn pp-pay" id="pp-pay-btn">حصّل <b class="pp-paybar-total">0</b></button>
+  <button class="pp-btn pp-pay pp-hidden" id="pp-pay-card">كارت</button>
   <button class="pp-btn pp-pay pp-hidden" id="pp-pay-confirm">حصّل <b class="pp-paybar-total">0</b></button>
 </footer>
 <div id="pp-receipt" class="pp-receipt" data-width="80mm"></div>`;
@@ -1242,6 +1319,7 @@ ${
 		S.root.querySelectorAll(".pp-paybar-total").forEach((b) => (b.textContent = fmt(t.payable)));
 		const open = !!S.pay.open;
 		document.getElementById("pp-pay-btn").classList.toggle("pp-hidden", open);
+		document.getElementById("pp-pay-card").classList.toggle("pp-hidden", open || !cardMode());
 		document.getElementById("pp-pay-confirm").classList.toggle("pp-hidden", !open);
 		document.getElementById("pp-pay-cancel").classList.toggle("pp-hidden", !open);
 	}
@@ -1374,10 +1452,74 @@ ${
 				return showMsg(e.code, e.detail);
 			}
 		}
-		if (!item) return showMsg("ITEM_NOT_FOUND", code);
-		const grid = document.getElementById("pp-grid");
-		if (anyModal() && !grid) return showMsg("ERROR", "أغلق النافذة المفتوحة ثم امسح مرة أخرى: " + code);
-		await addItem(item, 1);
+		const open = (id) => !!(S.root.querySelector(`#${id}.open`) || (document.getElementById(id) && document.getElementById(id).classList.contains("open")));
+		const exOffField = document.getElementById("pp-ex-off");
+		const route = scanRoute({ done: open("pp-done"), ret: open("pp-ret"), exch: open("pp-exch"),
+			exchOff: !!(exOffField && !exOffField.classList.contains("pp-hidden")), grid: !!document.getElementById("pp-grid"),
+			other: anyModal() && !open("pp-done") && !open("pp-ret") && !open("pp-exch") && !document.getElementById("pp-grid"),
+			item: !!item, invoice: item ? null : invoiceFromScan(code) });
+		const inv = invoiceFromScan(code);
+		const fill = (id, btn) => {
+			const el = document.getElementById(id);
+			if (!el) return;
+			el.value = id === "pp-ex-code" ? code : inv;
+			const b = document.getElementById(btn);
+			if (b) b.click();
+		};
+		switch (route) {
+			case "add":
+				return addItem(item, 1);
+			case "new_then_add":
+				newInvoice();
+				return addItem(item, 1);
+			case "new_then_invoice":
+				newInvoice();
+				return invoiceScanned(inv);
+			case "return_box":
+				return fill("pp-ret-inv", "pp-ret-find");
+			case "return_box_item":
+				return showMsg("ERROR", "ده كود قطعة: امسح رقم الفاتورة المطبوع على نسخة العميل");
+			case "exchange_box":
+				return fill("pp-ex-inv", "pp-ex-load");
+			case "exchange_piece":
+				return fill("pp-ex-code", "pp-ex-add");
+			case "invoice":
+				return invoiceScanned(inv);
+			case "refuse":
+				return showMsg("ERROR", "أغلق النافذة المفتوحة ثم امسح مرة أخرى: " + code);
+			default:
+				return showMsg("ITEM_NOT_FOUND", code);
+		}
+	}
+	// the invoice number scanned on the bare screen (D-145 item 4): a return, or an exchange when the new pieces are already in the cart
+	function invoiceScanned(inv) {
+		const c = cart();
+		const m = modal(
+			"pp-scaninv",
+			"فاتورة " + inv,
+			`<div class="pp-muted">ده رقم فاتورة. عاوز تعمل إيه؟</div>
+<div class="pp-actions"><button class="pp-btn" data-close="pp-scaninv">إغلاق</button><button class="pp-btn pp-big" id="pp-scaninv-ret">مرتجع</button><button class="pp-btn pp-big" id="pp-scaninv-ex" ${
+				c && c.lines.length ? "" : "disabled title=\"امسح القطع الجديدة الأول\""
+			}>استبدال</button></div>`
+		);
+		m.querySelector("#pp-scaninv-ret").addEventListener("click", () => {
+			closeModal("pp-scaninv");
+			openReturn();
+			const el = document.getElementById("pp-ret-inv");
+			if (el) {
+				el.value = inv;
+				document.getElementById("pp-ret-find").click();
+			}
+		});
+		m.querySelector("#pp-scaninv-ex").addEventListener("click", () => {
+			closeModal("pp-scaninv");
+			openExchange();
+			const el = document.getElementById("pp-ex-inv");
+			if (el) {
+				el.value = inv;
+				document.getElementById("pp-ex-load").click();
+			}
+		});
 	}
 
 	const SCAN = { buf: "", last: 0, maxGap: 0, target: null, startVal: null };
@@ -1939,6 +2081,20 @@ ${
 		const cu = c.customer && c.customer.customer ? S.customers.get(c.customer.customer) : null;
 		if (cu && cu.loyalty_program && S.online && !S.loyalty[cu.customer]) refreshCustomer(cu.customer).then(renderPayRedeem);
 	}
+	// «كارت»: the payment opens with the card for the whole amount (the branch's first bank way), the cashier confirms as usual
+	const cardMode = () => payModes().find((x) => x.type === "Bank") || null;
+	function openPayCard() {
+		const x = cardMode();
+		if (!x) return openPay();
+		openPay();
+		if (!S.pay.open) return;
+		const swap = oneTapRows(S.pay.rows, x.mode_of_payment, x.type, payState().total);
+		if (swap) {
+			S.pay.rows = swap;
+			renderPay();
+			updatePay();
+		}
+	}
 	function closePay() {
 		S.pay = freshPay();
 		const el = document.getElementById("pp-pay");
@@ -2037,6 +2193,13 @@ ${
 		if (i < 0) {
 			const x = payModes().find((y) => y.mode_of_payment === mode);
 			if (!x) return;
+			const swap = oneTapRows(P.rows, mode, x.type, payState().total);
+			if (swap) {
+				P.rows = swap;
+				renderPay();
+				updatePay();
+				return;
+			}
 			P.rows.forEach((r) => (r.amount = r.auto ? 0 : r.amount));
 			const s0 = payState();
 			const typed = r2(P.rows.filter((r) => !r.auto).reduce((a, r) => a + num(r.amount), 0));
@@ -2202,6 +2365,7 @@ ${
 		}
 		saveBoot();
 		const receipt = rcFromSale(c, s, res, entry);
+		S.lastSp = c.sp || null;
 		// the sold tab is closed; the other (parked) tabs stay as they are
 		S.carts = S.carts.filter((x) => x.id !== c.id);
 		if (!S.carts.length) S.carts.push(newCart());
@@ -2290,6 +2454,21 @@ ${
 	function forgetLegacyReceipt() {
 		rcDrop([window.localStorage], lastReceiptKey());
 	}
+	// the next invoice after a sale (the «فاتورة جديدة» button, or a scan while the sale's window is open): an empty tab, with the last
+	// salesperson kept while the branch still lists him (D-145 item 4)
+	function newInvoice() {
+		if (document.getElementById("pp-done")) closeModal("pp-done");
+		let c = S.carts.find((x) => !x.lines.length);
+		if (!c) {
+			c = newCart();
+			S.carts.push(c);
+		}
+		S.activeId = c.id;
+		if (!c.sp) c.sp = keepSp(S.lastSp, salesPeople());
+		saveCarts();
+		renderCart();
+		return c;
+	}
 	function showDone(rc) {
 		keepReceipt(rc);
 		const m = modal(
@@ -2321,7 +2500,7 @@ ${
 		const view = document.createElement("div");
 		view.className = "pp-rcprev pp-hidden";
 		view.id = "pp-done-copy";
-		view.innerHTML = receiptHtml(Object.assign({ legal: (S.boot && S.boot.legal) || {} }, rc));
+		view.innerHTML = receiptHtml(Object.assign({ legal: (S.boot && S.boot.legal) || {}, receipt: (S.boot && S.boot.receipt) || {} }, rc));
 		body.appendChild(view);
 		m.querySelector("#pp-done-view").addEventListener("click", (e) => {
 			const open = view.classList.toggle("pp-hidden") === false;
@@ -2329,15 +2508,7 @@ ${
 		});
 		m.querySelector("#pp-done-print").addEventListener("click", () => printReceipt(rc));
 		m.querySelector("#pp-done-new").addEventListener("click", () => {
-			closeModal("pp-done");
-			const empty = S.carts.find((x) => !x.lines.length);
-			if (empty) S.activeId = empty.id;
-			else {
-				const n = newCart();
-				S.carts.push(n);
-				S.activeId = n.id;
-			}
-			renderCart();
+			newInvoice();
 			document.getElementById("pp-search").blur();
 		});
 		const wa = m.querySelector("#pp-done-whatsapp");
@@ -2359,10 +2530,20 @@ ${
 		el.dataset.invoice = rc.invoice || "";
 		el.dataset.uuid = rc.uuid || "";
 		// the legal line from the settings (cached with the bootstrap, so offline too); an empty setting prints nothing
-		el.innerHTML = receiptHtml(Object.assign({ legal: (S.boot && S.boot.legal) || {}, shop: ((S.boot && S.boot.profile) || {}).name || "" }, rc));
+		const receipt = (S.boot && S.boot.receipt) || {};
+		el.classList.toggle("rc-58", String(receipt.width) === "58");
+		el.innerHTML = receiptHtml(Object.assign({ legal: (S.boot && S.boot.legal) || {}, shop: ((S.boot && S.boot.profile) || {}).name || "", receipt: (S.boot && S.boot.receipt) || {} }, rc));
 	}
 	function printReceipt(rc) {
 		fillReceipt(rc);
+		// the paper's width (the owner's setting, 80 or 58 mm): @page cannot follow a class, so its rule is written before printing
+		let pg = document.getElementById("pp-page-size");
+		if (!pg) {
+			pg = document.createElement("style");
+			pg.id = "pp-page-size";
+			document.head.appendChild(pg);
+		}
+		pg.textContent = String(((S.boot && S.boot.receipt) || {}).width) === "58" ? "@media print { @page { size: 58mm auto; margin: 2mm; } }" : "";
 		document.body.classList.add("pp-printing");
 		try {
 			window.print();
@@ -3331,6 +3512,13 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 				return openShiftDialog();
 			}
 			openPay();
+		});
+		R.querySelector("#pp-pay-card").addEventListener("click", () => {
+			if (S.online && !shiftOk()) {
+				showMsg("NO_OPEN_SHIFT");
+				return openShiftDialog();
+			}
+			openPayCard();
 		});
 		R.querySelector("#pp-pay-confirm").addEventListener("click", () => {
 			if (S.pay.open) doPay(document.getElementById("pp-pay"));

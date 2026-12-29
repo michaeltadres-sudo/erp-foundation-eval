@@ -9,6 +9,7 @@ PARIS WhatsApp Message and the loyalty adjustments of a return. Sales Invoices a
 cashier's own permissions (review finding 8)."""
 import json
 import math
+import re
 
 import frappe
 from frappe import _
@@ -366,6 +367,7 @@ def bootstrap(pos_profile: str, since: str | None = None):
                           for p in profile.payments],
         "items": rows, "templates": _templates(rows), "sales_people": people,
         "legal": _legal(profile),
+        "receipt": _receipt(),
         "customers": [{"customer": c.name, "customer_name": c.customer_name, "mobile": c.paris_mobile,
                        "loyalty_program": c.loyalty_program, "loyalty_points": cint(points.get(c.name) or 0),
                        "outstanding": flt(outstanding.get(c.name), 2), "credit_limit": flt(limits.get(c.name), 2),
@@ -389,6 +391,21 @@ def _legal(profile):
     return {"company": cstr(profile.company), "tax_number": comp["tax_id"], "commercial_register": comp["paris_commercial_register"],
             "address": "، ".join(x for x in (wh["address_line_1"], wh["address_line_2"], wh["city"]) if x),
             "phone": wh["phone_no"] or wh["mobile_no"]}
+
+
+def _receipt():
+    """D-145 item 5: the owner's settings for the customer's copy. The policy text as he typed it (cut at 600 characters, printed escaped);
+    the logo only when it is a public file of this site (/files/..., no '..'), never a private file or another address; the paper 80 or 58 mm."""
+    def get(f):
+        try:
+            return cstr(frappe.db.get_single_value("PARIS Settings", f) or "").strip()
+        except Exception:  # noqa: BLE001
+            return ""
+
+    logo = get("receipt_logo")
+    if not (logo.startswith("/files/") and ".." not in logo and re.match(r"^/files/[A-Za-z0-9_ .()\-\u0600-\u06ff]+$", logo)):
+        logo = ""
+    return {"policy": get("receipt_policy")[:600], "logo": logo, "width": 58 if get("receipt_width") == "58" else 80}
 
 
 def _address(data):
