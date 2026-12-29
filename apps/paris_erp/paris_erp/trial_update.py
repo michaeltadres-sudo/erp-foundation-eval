@@ -16,13 +16,15 @@ For the owner (whitelisted; every route refused on a site whose config has no pa
   request_update(commit, password)   POST: the owner signed in as himself, his password asked again, the version he was shown; one open request at a
                        time (a second press while one waits or runs starts nothing); logged (update_requested).
 What it does not protect against (D-149): whoever can push to the install branch and make the lab runs pass decides what is installed."""
+import datetime
 import json
 import re
+from zoneinfo import ZoneInfo
 
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
-from frappe.utils import cint, cstr, get_datetime, now_datetime
+from frappe.utils import cint, cstr, get_datetime, get_system_timezone, now_datetime
 
 DT = "PARIS Update Request"
 CONTRACT = 1
@@ -62,10 +64,18 @@ def _text(v, n):
 
 
 def _dt(v):
+    """The service speaks UTC with its zone; the site keeps its own time without one."""
     try:
-        return get_datetime(cstr(v)[:19].replace("T", " ")) if v else now_datetime()
+        t = datetime.datetime.fromisoformat(cstr(v))
+        if t.tzinfo is None:            # the contract says UTC: a time without a zone is read as UTC, never as the machine's own zone
+            t = t.replace(tzinfo=datetime.timezone.utc)
+        return t.astimezone(ZoneInfo(get_system_timezone())).replace(tzinfo=None, microsecond=0)
     except Exception:  # noqa: BLE001
         return now_datetime()
+
+
+def _utc(t):
+    return get_datetime(t).replace(tzinfo=ZoneInfo(get_system_timezone()), microsecond=0).astimezone(datetime.timezone.utc).isoformat()
 
 
 # ---------------------------------------------------------------- the service's four functions (not whitelisted)
@@ -79,7 +89,7 @@ def pending():
     if not rows:
         return {"request": None}
     r = rows[0]
-    return {"request": r.name, "commit": r.commit, "requested_at": str(r.requested_at)[:19]}
+    return {"request": r.name, "commit": r.commit, "requested_at": _utc(r.requested_at)}
 
 
 def set_available(d):
