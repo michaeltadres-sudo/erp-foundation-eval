@@ -1,0 +1,91 @@
+"""TEAM-1 «فريقك» build step 1 (server): the cards, their history and runs (owner only, also for Administrator once an owner is
+designated, D-036), the master switch (off by default: the program behaves as today), the morning round at the owner's time (choice 3:
+10:00), the first checks of the executive (EX1 approvals waiting, EX2 an old shift still open), stock (ST1 any stocktake difference, ST4
+negative stock) and risk (RI3 big or many returns, RI4 an open sync issue) managers, each from the calculator that feeds its own screen,
+and the owner's actions on a card. Nothing is sent in this step (no WhatsApp row, no push). Runtime: tests/paris/team_runtime_attacks.py."""
+import json
+import pathlib
+
+APP = pathlib.Path(__file__).resolve().parents[2] / "apps/paris_erp/paris_erp"
+DTS = APP / "paris_erp/doctype"
+PY = (APP / "team.py").read_text(encoding="utf-8") if (APP / "team.py").exists() else ""
+CH = (APP / "team_checks.py").read_text(encoding="utf-8") if (APP / "team_checks.py").exists() else ""
+HOOKS = (APP / "hooks.py").read_text(encoding="utf-8")
+
+
+def _dt(name):
+    return json.loads((DTS / name / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def _fn(src, name):
+    s = src[src.index(f"def {name}("):]
+    return s[:s.index("\n\n\n")] if "\n\n\n" in s else s
+
+
+def test_the_card():
+    d = _dt("paris_team_card")
+    f = {x["fieldname"]: x for x in d["fields"]}
+    for k in ("check_id", "manager", "company", "branch", "kind", "card_key", "open_key", "severity", "amount", "quantity", "headline", "steps",
+              "evidence", "route", "state", "owner_seen_on", "sent_severity", "sent_amount", "sent_quantity", "first_seen", "last_seen",
+              "occurrences", "snooze_until", "closed_on", "closed_by", "close_reason", "people", "always_show", "complete", "as_of", "source_action"):
+        assert k in f, k
+    assert f["open_key"].get("unique") == 1 and f["kind"]["options"].split("\n") == ["O", "S"]
+    assert f["state"]["options"].split("\n") == ["new", "seen", "mine", "snoozed", "dismissed", "wrong", "closed"]
+    assert {r["role"] for r in d["permissions"]} == {"System Manager"} and d.get("track_changes", 0) == 0
+    for dt in ("paris_team_card_event", "paris_team_run"):
+        e = _dt(dt)
+        assert {r["role"] for r in e["permissions"]} == {"System Manager"}
+
+
+def test_owner_only_at_every_route():
+    for dt in ("PARIS Team Card", "PARIS Team Card Event", "PARIS Team Run"):
+        assert f'"{dt}"' in HOOKS[HOOKS.index("# TEAM-1"):]
+    t = HOOKS[HOOKS.index("# TEAM-1"):]
+    assert "paris_erp.team.team_permission" in t and "paris_erp.team.team_query" in t
+    assert 'before_request.append("paris_erp.team.before_request")' in t and 'auth_hooks.append("paris_erp.team.after_auth")' in t
+    assert '"*/15 * * * *"' in t and "paris_erp.team.scheduled" in t
+    rr = _fn(PY, "refuse_request")
+    assert "blind.owner_only_figures(user)" in rr and "COMPANY_FIGURES" in rr and '"paris_erp.team."' in rr
+
+
+def test_the_switch_and_the_round_time():
+    st = _dt("paris_settings")
+    f = {x["fieldname"]: x for x in st["fields"]}
+    assert str(f["team_enabled"].get("default")) == "0" and f["team_enabled"].get("permlevel") == 1
+    assert f["team_round_time"].get("default") == "10:00" and f["team_round_time"].get("permlevel") == 1
+    lim = (APP / "limits.py").read_text(encoding="utf-8")
+    assert '"team_enabled"' in lim[lim.index("OWNER_SETTINGS_FIELDS += "):]
+    s = _fn(PY, "scheduled")
+    assert "team_enabled" in s and "round_due(" in s
+
+
+def test_the_checks_use_their_screens_calculators():
+    assert "approvals.collect(" in CH and "owner_mode=True" in CH
+    assert '"POS Opening Entry"' in CH and "period_start_date" in CH
+    st1 = _fn(CH, "st1")
+    assert "submitted_on" in st1 and "diff_lines" in st1 and '"status"' not in st1.split("filters=")[1].split(")")[0]     # whatever its status
+    assert "month_close.c_negative(" in CH and '"PARIS Sync Issue"' in CH and "is_return" in CH
+
+
+def test_one_round_at_a_time_and_one_failing_check_hides_nothing():
+    r = _fn(PY, "run_round")
+    assert "get_lock" in r and "savepoint" in r and "not_installed" in PY and "failed" in r
+    up = _fn(PY, "_upsert")
+    assert "for update" in up and "open_key" in up
+    c = _fn(PY, "_close_gone")
+    assert 'outcome == "ok"' in c and "complete" in c                # only a complete ok closes a standing card
+
+
+def test_the_owners_actions():
+    for m in ("overview",):
+        assert f'@frappe.whitelist(methods=["GET"])\ndef {m}(' in PY
+    for m in ("act", "run_now"):
+        assert f'@frappe.whitelist(methods=["POST"])\ndef {m}(' in PY
+    a = _fn(PY, "act")
+    assert "_owner_only(" in a and "for update" in a and "expected_state" in a and "L.can_change(" in a and "Event" in a
+    assert "stocktake_closes(" in PY                                   # ST1: decided and seen by him
+
+
+def test_nothing_is_sent_in_this_step():
+    for bad in ("PARIS WhatsApp Message", "webpush", "sendmail("):
+        assert bad not in PY and bad not in CH, bad
