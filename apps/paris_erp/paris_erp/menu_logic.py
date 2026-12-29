@@ -103,7 +103,7 @@ ENTRIES = [
     _e("targets", "people", None, "doctype", "PARIS Sales Target", "التارجت", "تارجت كل بياع في الشهر", (O,)),
     _e("attendance", "people", None, "page", "paris-attendance", "الحضور والورديات", "", (O,)),
     _e("users", "people", None, "doctype", "User", "المستخدمين", "", (O,)),
-    _e("permissions", "people", None, "doctype", "PARIS Permission Rule", "الصلاحيات", "مين يقدر يعمل إيه", (O,)),
+    _e("permissions", "people", None, "page", "paris-permissions", "الصلاحيات", "مين يقدر يعمل إيه", (O,)),      # D-145 item 7: the phone screen
     # ---- الإعدادات
     _e("settings", "settings", None, "doctype", "PARIS Settings", "إعدادات باريس", "", (O,)),
     _e("backups", "settings", None, "doctype", "PARIS Backup Run", "النسخ الاحتياطي", "", (O,)),
