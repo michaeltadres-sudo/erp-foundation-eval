@@ -1053,7 +1053,8 @@ page_renderer.append("paris_erp.menu.NavScriptPage")
 for _team_dt in ("PARIS Team Card", "PARIS Team Card Event", "PARIS Team Run"):
     permission_query_conditions[_team_dt] = "paris_erp.team.team_query"
     has_permission[_team_dt] = "paris_erp.team.team_permission"
-before_request.append("paris_erp.team.before_request")
+before_request.insert(before_request.index("paris_erp.role_screens.before_request") if "paris_erp.role_screens.before_request" in before_request
+                      else len(before_request), "paris_erp.team.before_request")      # before the simple screens' check, which stays last (f36)
 auth_hooks.append("paris_erp.team.after_auth")
 scheduler_events["cron"].setdefault("*/15 * * * *", []).append("paris_erp.team.scheduled")
 _cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
