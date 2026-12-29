@@ -118,6 +118,7 @@ ENTRIES = [
     # ---- التقارير: المبيعات والفريق
     _e("r_daily", "reports", "s", "page", "paris-daily-report", "التقرير اليومي", "باع كام كل فرع النهارده", (O, M)),
     _e("r_morning", "reports", "s", "page", "paris-morning-summary", "ملخص الصباح", "أرقام امبارح في رسالة واحدة", (O,)),
+    _e("r_hours", "reports", "s", "page", "paris-sales-hours", "البيع بالساعة", "أكتر ساعة بيع، والبيع كل يوم", (O,)),      # D-146
     _e("r_rank", "reports", "s", "page", "paris-branch-rank", "ترتيب الفروع", "مين الأول ومين الأخير الشهر ده", (O, M)),
     _e("r_exc", "reports", "s", "doctype", "PARIS Exceptions Digest", "تقرير الاستثناءات اليومي", "", (O,)),
     _e("r_att", "reports", "s", "page", "paris-attendance", "كشف الحضور", "مين حضر ومين اتأخر ومين غاب", (O, M, A)),

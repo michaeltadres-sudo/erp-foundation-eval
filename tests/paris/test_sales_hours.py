@@ -1,7 +1,7 @@
 """D-146 (owner, 26 Dec 2026, «حطهم»): SALES BY HOUR and the first CHARTS («البيع بالساعة», /desk/paris-sales-hours). Read only.
 For a range of days (at most 62, never after today): the invoices and the net sales in each hour of the day (0 to 23), the busiest hour,
 and the net sales of each day as a line. The gate is the daily report's own (paris_erp.daily_report.has_permission: the same action, the
-branch rule, the blind count, D-036), so it shows no branch and no figure the daily report would not. No cost, no margin. The page draws
+branch rule, the blind count, D-036), so it shows no branch and no figure the daily report would not. The page draws
 the two charts with Frappe's own chart. Runtime: tests/paris/sales_hours_runtime_attacks.py."""
 import importlib.util
 import json
