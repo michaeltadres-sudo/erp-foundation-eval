@@ -96,7 +96,6 @@ def _draft(purchase_order, counted, mine):
     rates, taxes, discounts, address, linked request and sales order carried from the order on the server), mapped without asking the
     caller for read / create rights on buying documents (branch staff never get them), keeping only the counted lines at the counted
     pieces."""
-    from erpnext.buying.doctype.purchase_order.purchase_order import set_missing_values
     from frappe.model.mapper import get_mapped_doc
 
     def update_item(obj, target, source_parent):
@@ -116,7 +115,16 @@ def _draft(purchase_order, counted, mine):
               "postprocess": update_item,
               "condition": lambda d: d.name in mine and flt(counted.get(d.name)) > 0 and d.delivered_by_supplier != 1},
         "Purchase Taxes and Charges": {"doctype": "Purchase Taxes and Charges", "reset_value": True},
-    }, None, set_missing_values, ignore_permissions=True)
+    }, None, _missing, ignore_permissions=True)
+
+
+def _missing(source, target):
+    # CI run 52569676256: ERPNext's set_missing_values reads the supplier's details with the CALLER's rights unless the receipt itself
+    # carries ignore_permissions (buying_controller.set_missing_values -> _get_party_details); branch staff never read suppliers
+    from erpnext.buying.doctype.purchase_order.purchase_order import set_missing_values
+
+    target.flags.ignore_permissions = True
+    set_missing_values(source, target)
 
 
 @frappe.whitelist(methods=["POST"])
