@@ -46,7 +46,7 @@ HOME_OF = {OWNER: "/paris-home", None: "/desk"}
 STAFF_HOME = "/desk/paris-home"
 MENU_PATH = "/paris-menu"
 # the owner home: its two big buttons first, then the shortcuts (the full desk last, as before)
-OWNER_HOME = ("pos", "ask", "approvals", "r_daily", "handover", "r_cash", "r_obl", "r_adv", "full_desk")
+OWNER_HOME = ("pos", "ask", "approvals", "my_team", "r_daily", "handover", "r_cash", "r_obl", "r_adv", "full_desk")
 
 
 def _e(key, door, sec, kind, target, label, hint="", menu=(), staff=(), action=None, module=None):
@@ -62,6 +62,7 @@ ENTRIES = [
     _e("pos", DIRECT, None, "page", "paris-pos", "شاشة البيع", "بيع، مرتجع، وفتح وقفل الوردية", (O, M, C), (C, M)),
     _e("ask", DIRECT, None, "www", "ask", "اسأل باريس", "سؤال وإجابته بالأرقام", (O, M, A), module="paris_erp.ask"),
     _e("approvals", DIRECT, None, "page", "paris-approvals", "الموافقات", "طلبات مستنية موافقتك", (O, M), (M,), action=("APR-VIEW", ())),
+    _e("my_team", DIRECT, None, "page", "paris-team", "فريقك", "مديرينك بيراجعوا ويقولولك على اللي محتاجك", (O,)),      # TEAM-1 step 2
     _e("branch_desk", DIRECT, None, "page", "paris-branch-desk", "شغل الفرع", "مرتجعات وصرف مستنيين موافقتك، والجرد، والتحويلات", (O, M), (M,)),      # D-145 item 2
     _e("attendance_me", DIRECT, None, "page", "paris-attendance", "تسجيل الحضور", "حضور وانصراف", (C, S)),
     # ---- the staff screens' own buttons (role_screens_logic.BUTTONS), also in the doors

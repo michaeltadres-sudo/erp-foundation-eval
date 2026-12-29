@@ -11,6 +11,8 @@
 - Nothing is sent in this step: no WhatsApp row, no push (they come with the trial copy online and the new number, choice 1)."""
 import json
 
+from urllib.parse import quote
+
 import frappe
 from frappe import _
 from frappe.utils import add_to_date, cint, cstr, flt, get_datetime, getdate, now_datetime
@@ -320,15 +322,32 @@ def scheduled():
 
 
 # ---------------------------------------------------------------- the owner's screen and actions
+EVIDENCE_DOCTYPES = ("Sales Invoice", "PARIS Stocktake", "PARIS Sync Issue", "POS Opening Entry", "Item", "PARIS Cash Move", "PARIS Return Approval")
+
+
+def _evidence_links(raw):
+    """The card's documents as links of this site only (/app/<doctype>/<name>) for the doctypes a check names; nothing else is followed."""
+    try:
+        rows = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    out = []
+    for e in rows if isinstance(rows, list) else []:
+        dt, name = (e or {}).get("doctype"), cstr((e or {}).get("name"))
+        if dt in EVIDENCE_DOCTYPES and name and "/" not in name and "\\" not in name:
+            out.append({"label": L.safe_name(name, 40), "url": "/app/" + frappe.scrub(dt).replace("_", "-") + "/" + quote(name, safe="")})
+    return out[:10]
+
+
 def _card_out(r):
-    return {"name": r.name, "check_id": r.check_id, "manager": r.manager, "branch": r.branch, "severity": r.severity, "amount": r.amount,
+    return {"evidence": _evidence_links(r.get("evidence")), "name": r.name, "check_id": r.check_id, "manager": r.manager, "branch": r.branch, "severity": r.severity, "amount": r.amount,
             "quantity": r.quantity, "headline": r.headline, "steps": json.loads(r.steps or "[]"), "route": r.route, "state": r.state,
             "first_seen": str(r.first_seen or ""), "last_seen": str(r.last_seen or ""), "occurrences": r.occurrences,
             "always_show": bool(r.always_show), "can": [a for a, s in CARD_ACTIONS.items() if L.can_change(r.state, s, r.check_id)]}
 
 
 CARD_FIELDS = ["name", "check_id", "manager", "branch", "severity", "amount", "quantity", "headline", "steps", "route", "state", "first_seen",
-               "last_seen", "occurrences", "always_show", "closed_on", "close_reason"]
+               "last_seen", "occurrences", "always_show", "closed_on", "close_reason", "evidence"]
 
 
 @frappe.whitelist(methods=["GET"])
@@ -360,10 +379,17 @@ def overview():
     cards = [_card_out(r) for r in L.rank([dict(r) for r in open_rows], len(open_rows) or 1, per_manager=None)]
     closed = frappe.get_all(CARD, filters={"state": "closed"}, fields=CARD_FIELDS, order_by="closed_on desc", limit_page_length=20)
     last_round = frappe.get_all(RUN, filters={"check_id": "_round"}, fields=["day", "ended", "outcome"], order_by="creation desc", limit_page_length=1)
-    return {"enabled": enabled(), "round_time": _parse_time(_setting("team_round_time", DEFAULT_TIME)), "managers": managers, "cards": cards,
+    return {"as_of": str(now)[:19], "enabled": enabled(), "round_time": _parse_time(_setting("team_round_time", DEFAULT_TIME)), "managers": managers, "cards": cards,
             "needs_you": len(cards), "snoozed": snoozed, "urgent": sum(1 for c in cards if c["severity"] in ("High", "Critical")),
             "closed": [dict(name=c.name, headline=c.headline, closed_on=str(c.closed_on or ""), close_reason=c.close_reason) for c in closed],
             "last_round": dict(last_round[0]) if last_round else None, "state_ar": L.STATE_AR, "outcome_ar": L.OUTCOME_AR}
+
+
+def owner_home_card():
+    """The badge on /paris-home: how many cards wait for him and how many are urgent (a count, no figure), and whether the team is on."""
+    _owner_only()
+    cards = _visible(now_datetime(), ["severity"])
+    return {"n": len(cards), "urgent": sum(1 for c in cards if c.severity in ("High", "Critical")), "on": int(enabled())}
 
 
 CARD_ACTIONS = {"seen": "seen", "mine": "mine", "snooze": "snoozed", "dismiss": "dismissed", "wrong": "wrong", "close": "closed"}

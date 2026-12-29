@@ -54,6 +54,8 @@ PROVIDERS = (
 # {"ok": bool, "since": text} for the standby.
 APPROVAL_CARDS = ("paris_erp.approvals_inbox", "paris_erp.approvals", "paris_erp.approval_inbox")
 STANDBY_CARDS = ("paris_erp.standby", "paris_erp.standby_guard")
+# TEAM-1 step 2: «فريقك» counts the cards waiting for him (owner_home_card() -> {"n", "urgent", "on"}; a count, no figure)
+TEAM_CARDS = ("paris_erp.team",)
 # Quick actions (MENU, Michael 24 Dec): from the one menu registry (menu_logic.OWNER_HOME: «شاشة البيع», «اسأل باريس», the approvals,
 # the reports he opens most, the full desk), each shown only when its target exists and may be opened; every target keeps its own rules.
 
@@ -289,7 +291,11 @@ def build(day=None):
     if inbox is None:
         off.append("approvals_inbox")
     appr = L.approvals_card(_builtin_approvals(labels), inbox if inbox and not inbox.get("error") else None)
-    return L.assert_no_cost({"v": 1, "at": str(now_datetime())[:16], "day": str(day), "wk": str(week), "sales": sales, "cash": cash, "appr": appr,
+    team = _card(TEAM_CARDS)
+    if team is None:
+        off.append("team")
+    team = {k: int(team.get(k) or 0) for k in ("n", "urgent", "on", "error")} if team else None
+    return L.assert_no_cost({"v": 1, "team": team, "at": str(now_datetime())[:16], "day": str(day), "wk": str(week), "sales": sales, "cash": cash, "appr": appr,
                              "alerts": L.sort_alerts(alerts), "actions": _actions(), "off": off})
 
 

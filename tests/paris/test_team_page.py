@@ -116,7 +116,7 @@ def test_the_owner_home_badge():
     card = _fn(PY, "owner_home_card")
     assert "_owner_only()" in card and '"n"' in card and '"urgent"' in card and '"on"' in card
     assert "amount" not in card                                          # a count only, no figure on the home
-    assert "function teamCard(" in HTML and 'actionOf(d.actions, "team")' in HTML and "teamCard(d.team" in HTML
+    assert "function teamCard(" in HTML and 'actionOf(d.actions, "my_team")' in HTML and "teamCard(d.team" in HTML
 
 
 def test_the_menu_entry():
@@ -124,7 +124,7 @@ def test_the_menu_entry():
     spec = importlib.util.spec_from_file_location("menu_logic", APP / "menu_logic.py")
     M = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(M)
-    e = next(x for x in M.ENTRIES if x["key"] == "team")
+    e = next(x for x in M.ENTRIES if x["key"] == "my_team")
     assert e["door"] == M.DIRECT and e["kind"] == "page" and e["target"] == "paris-team" and e["label"] == "فريقك"
     assert e["menu"] == frozenset({M.OWNER}) and not e["staff"]           # the owner's alone in this step
-    assert M.OWNER_HOME.index("team") == M.OWNER_HOME.index("approvals") + 1
+    assert M.OWNER_HOME.index("my_team") == M.OWNER_HOME.index("approvals") + 1

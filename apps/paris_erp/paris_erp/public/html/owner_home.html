@@ -165,6 +165,24 @@ a.open{display:block;text-align:center;margin-top:10px;padding:10px;border:2px s
     return c;
   }
 
+  function teamCard(t, open) {
+    // TEAM-1 step 2: «فريقك», how many cards wait for him (a count, no figure); the screen itself has the cards
+    if (!t || !open) { return null; }
+    var c = card("فريقك");
+    if (t.error) { c.appendChild(el("div", "sub muted", "مش متاح دلوقتي")); }
+    else if (t.n) {
+      c.appendChild(el("div", "big", count(t.n)));
+      c.appendChild(el("div", "sub " + (t.urgent ? "down" : ""), "محتاجينك في " + count(t.n) + (t.urgent ? "، منهم " + count(t.urgent) + " عاجل" : "")));
+    } else {
+      c.appendChild(el("div", "sub up", "مفيش حاجة مستنياك"));
+    }
+    if (!t.on) { c.appendChild(el("div", "sub muted", "الفريق مقفول: مفيش رسايل بتتبعت")); }
+    var l = el("a", "open", "افتح فريقك");
+    l.href = open.u;
+    c.appendChild(l);
+    return c;
+  }
+
   function alertText(a) {
     var label = ALERTS[a.k] || a.k;
     if (a.err) { return label + ": مش متاح دلوقتي"; }
@@ -192,7 +210,7 @@ a.open{display:block;text-align:center;margin-top:10px;padding:10px;border:2px s
     var c = card("اختصارات");
     var g = el("div", "actions");
     (list || []).forEach(function (x) {
-      if (!safe(x.u) || BIG[x.k] || x.k === "approvals") { return; }
+      if (!safe(x.u) || BIG[x.k] || x.k === "approvals" || x.k === "my_team") { return; }
       var a = el("a", null, x.l || ACTIONS[x.k] || x.k);
       a.href = x.u;
       g.appendChild(a);
@@ -225,7 +243,7 @@ a.open{display:block;text-align:center;margin-top:10px;padding:10px;border:2px s
       .then(function (j) {
         var d = j.message || {};
         document.getElementById("when").textContent = "آخر تحديث " + String(d.at || "").slice(11, 16);
-        show([salesCard(d.sales || {}), goCard(d.actions), apprCard(d.appr || {}, actionOf(d.actions, "approvals")), cashCard(d.cash || {}),
+        show([salesCard(d.sales || {}), goCard(d.actions), apprCard(d.appr || {}, actionOf(d.actions, "approvals")), teamCard(d.team, actionOf(d.actions, "my_team")), cashCard(d.cash || {}),
               alertsCard(d.alerts), actionsCard(d.actions)].filter(Boolean));
       })
       .catch(function (e) {
