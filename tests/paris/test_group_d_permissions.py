@@ -108,3 +108,25 @@ def test_the_page_and_the_menu():
     menu = (APP / "menu_logic.py").read_text(encoding="utf-8")
     line = [x for x in menu.splitlines() if '"permissions"' in x][0]
     assert '"page", "paris-permissions"' in line and "(O,)" in line
+
+
+def test_review_fixes_stop_all_and_defaults():
+    """Review 29 Dec (group D, findings 1, 2, 3, 9, 10): «إيقاف كل صلاحياته» also blocks every branch rule (a branch rule beats the rule for
+    every branch) and goes over the whole catalogue, not only the modules that loaded; an action that takes everyone's roles as its default
+    (exchange) shows them; a module's own default function (transfer suggestions) is asked; an action no rule can change (the owner's
+    morning summary) is not offered; Default may remove a rule of a branch the person left; a rule left from a deleted user with the same id
+    is replaced; expired rules are not counted."""
+    L = _logic()
+    assert "MSUM-OWNER" in L.FIXED and set(L.EVERYONE) == {"EXC-EXCHANGE", "EXC-CASH-BACK"}
+    sa = PS[PS.index("def stop_all("):]
+    assert "L.LABELS" in sa and "L.FIXED" in sa and '"branch": ["is", "set"]' in sa
+    sr = PS[PS.index("def set_rule("):PS.index("def stop_all(")]
+    assert sr.index('decision != "Default"') < sr.index("works_in_branch(")
+    assert "user_creation" in PS[PS.index("def _rule_of("):PS.index("def _rule_of(") + 900]
+    assert "_defaults(user, action)" in PS or "mod_default" in PS
+    pe = PS[PS.index("def people("):PS.index("def person(")]
+    assert "_live(" in pe and "getdate()" in pe
+    pp = PS[PS.index("def person("):PS.index("def _rule_of(")]
+    assert "PR.decide(" not in pp and "_now(" in pp            # worked out once from his rules (finding 8), the same order as decide()
+    js = (PAGE / "paris_permissions.js").read_text(encoding="utf-8")
+    assert "mandatory_depends_on" in js and "doc.duration=='date'" in js

@@ -72,3 +72,24 @@ def test_the_server_alert():
     assert "late_arrivals(" in POS[POS.index("def sync_offline("):POS.index("def sync_offline(") + 1400]
     la = UA[UA.index("def late_arrivals("):]
     assert "except Exception" in la and "log_error" in la
+
+
+
+def test_review_fixes_the_alert_cannot_be_flooded_and_the_sync_is_safe():
+    """Review 29 Dec (group D, findings 5, 6, 7, 11, 12): one alert per till within the two hours whatever time the till sends (an atomic
+    set-if-absent) and a request limit on the method; the late check pairs each sale with its own answer by position and takes only a till
+    of the person's own profiles; it runs after the sync's commit (a fault in it never undoes the sales); the alert is in Arabic and not cut;
+    the paper list of unsent sales follows the 58 mm paper."""
+    r = UA[UA.index("def report("):UA.index("\n\n\n", UA.index("def report("))]
+    assert "_dedupe(pos_profile)" in r or "_dedupe(f\"{pos_profile}\")" in r
+    d = UA[UA.index("def _dedupe("):UA.index("\n\n\n", UA.index("def _dedupe("))]
+    assert "nx=True" in d
+    assert "@rate_limit(" in UA[UA.index("def report(") - 200:UA.index("def report(")]
+    la = UA[UA.index("def late_arrivals("):]
+    assert "zip(" in la and "allowed_profiles(" in la
+    so = POS[POS.index("def sync_offline("):POS.index("def sync_offline(") + 1600]
+    assert "enqueue_after_commit=True" in so
+    assert "[:140]" not in UA and "بيع ما اتبعتش" in UA and "وصل متأخر" in UA
+    p = page()
+    pr = p[p.index("function printUnsent("):p.index("function printUnsent(") + 900]
+    assert "setPageSize(" in pr

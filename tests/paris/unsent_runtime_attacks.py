@@ -152,6 +152,10 @@ def _run():
     ok, r = attempt(CA, lambda: UA.report(PA, 4, old))
     _out("the_same_oldest_sale_alerts_once", ok and (r or {}).get("alerted") is False and len(notes(OWNER, PA)) == before, f"{r} {len(notes(OWNER, PA))}")
     young = str(add_to_date(now_datetime(), minutes=-30))[:19]
+    older = str(add_to_date(now_datetime(), hours=-4))[:19]
+    ok, r = attempt(BMA, lambda: UA.report(PA, 4, older))
+    _out("another_time_or_person_on_the_same_till_alerts_once", ok and (r or {}).get("alerted") is False and len(notes(OWNER, PA)) == before,
+         f"{r} {len(notes(OWNER, PA))}")
     ok, r = attempt(BMA, lambda: UA.report(PA, 1, young))
     _out("a_younger_sale_alerts_no_one", ok and (r or {}).get("alerted") is False, str(r)[:200])
     ok, r = attempt(CA, lambda: UA.report(PB, 3, old))
@@ -167,6 +171,12 @@ def _run():
     ok, r = attempt(CA, lambda: UA.late_arrivals([{"client_uuid": uid, "pos_profile": PA, "offline_created_at": late}],
                                                  [{"client_uuid": uid, "status": "created", "invoice": "X"}]))
     _out("a_sale_that_arrived_late_alerts", ok and bool(notes(OWNER, "late")) and bool(notes(BMA, "late")), f"{r} {notes(OWNER, 'late')}")
+    uid2 = f"unst2-{TAG}"
+    ok, r = attempt(CA, lambda: UA.late_arrivals([{"client_uuid": uid2, "pos_profile": PA, "offline_created_at": late},
+                                                  {"client_uuid": uid2, "pos_profile": PB, "offline_created_at": late}],
+                                                 [{"client_uuid": uid2, "status": "created"}, {"client_uuid": uid2, "status": "duplicate"}]))
+    _out("a_late_sale_never_alerts_a_till_he_does_not_work_on", ok and not notes(CB, "late") and
+         not frappe.get_all("PARIS Audit Log", filters={"event": "unsent_sales_alert", "reference_name": PB}, limit=1), f"{r} {notes(CB, 'late')}")
     ok, r = attempt(CA, lambda: UA.late_arrivals([None, {"client_uuid": 5}], "not a list"))
     _out("a_broken_batch_never_fails_the_sync", ok, str(r)[:160])
     ok, r = attempt(CA, lambda: UA.late_arrivals([{"client_uuid": "y", "pos_profile": PA, "offline_created_at": young}],

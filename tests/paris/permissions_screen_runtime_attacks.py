@@ -166,6 +166,8 @@ def _run():
     _out("a_rule_for_his_branch", ok and PR.decide(CA, "DISC-GIVE", (), WA) == "Grant", str(r)[:200])
     ok, r = attempt(OWNER, lambda: PS.set_rule(CA, "DISC-GIVE", "Grant", WHY, WB))
     _out("a_branch_he_does_not_work_in_is_refused", not ok and "NOT_HIS_BRANCH" in str(r), str(r)[:200])
+    ok, r = attempt(OWNER, lambda: PS.set_rule(CA, "DISC-GIVE", "Default", WHY, WB))
+    _out("default_for_a_branch_with_no_rule_is_fine", ok, str(r)[:160])
     for label, args in (("unknown_action", (CA, "NOPE-ACTION", "Block", WHY)), ("bad_decision", (CA, "EXP-VIEW", "Maybe", WHY)),
                         ("bad_duration", (CA, "EXP-VIEW", "Block", WHY, None, "forever")), ("past_date", (CA, "EXP-VIEW", "Block", WHY, None, "2020-01-01")),
                         ("short_reason", (CA, "EXP-VIEW", "Block", "short")), ("the_owner_himself", (OWNER, "EXP-VIEW", "Block", WHY))):
@@ -174,6 +176,11 @@ def _run():
     ok, r = attempt(OWNER, lambda: PS.stop_all(CA, WHY))
     n = frappe.db.count("PARIS Permission Rule", {"user": CA, "decision": "Block", "branch": ["is", "not set"]})
     _out("stop_all_blocks_every_action", ok and n == len(acts) and PR.decide(CA, "EXP-RECORD", ("PARIS Cashier", "PARIS Branch Manager")) == "Block", f"{r} {n}/{len(acts)}")
+    _out("stop_all_also_blocks_his_branch_rule", PR.decide(CA, "DISC-GIVE", (), WA) == "Block", PR.decide(CA, "DISC-GIVE", (), WA))
+    ok, per = attempt(OWNER, lambda: PS.person(CA))
+    rows = {a["action"]: a for g in (per or {}).get("groups", []) for a in g["actions"]} if ok else {}
+    _out("the_exchange_default_is_his_own_roles", ok and rows.get("EXC-EXCHANGE", {}).get("default") == "Grant" and "MSUM-OWNER" not in rows,
+         str(rows.get("EXC-EXCHANGE"))[:160])
     logged = frappe.get_all("PARIS Audit Log", filters={"event": "permission_rule", "target_user": CA}, limit=1)
     _out("each_change_is_in_the_log", bool(logged), str(logged))
     for u in (CA, BMA):
