@@ -76,3 +76,12 @@ def test_review_fixes_the_page_is_a_blind_count():
     assert 'value="${n(l.due)}"' not in js and 'value=""' in js
     assert "\\u0660-\\u0669" in js and "\\u06f0-\\u06f9" in js and "readCount(" in js and "q === null" in js
     assert "|| 0 }" not in js
+
+
+def test_review_fixes_staff_hear_no_price_alert_and_no_raw_error():
+    """Review 29 Dec (group C, finding 7): saving the draft runs the supplier price watch, whose toast says a line differs from the last
+    purchase by more than X%; branch staff get no such toast, and an ERPNext error while making the draft reaches them as a neutral code
+    (RECEIPT_NOT_MADE), its text kept in the error log for the owner."""
+    c = GR[GR.index("def count("):]
+    ins = c[c.index("doc.insert()") - 400:c.index("doc.insert()") + 900]
+    assert "RECEIPT_NOT_MADE" in ins and "log_error" in ins and "message_log = []" in ins and "br is not None" in ins
