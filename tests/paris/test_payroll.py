@@ -168,3 +168,21 @@ def test_the_csv_guard():
     for bad in ("=1+1", "+1", "-1", "@x", "\t=1", "\r=1"):
         out = L.csv_text([{"employee_name": bad, "branch": "b"}])
         assert "'" + bad in out, repr(bad)
+
+
+def test_review_2_fixes():
+    # 1: one salary per employee and month, held by the database itself (a plain read under REPEATABLE READ misses a racing insert)
+    rp = (DTS / "paris_pay_rate/paris_pay_rate.py").read_text(encoding="utf-8")
+    assert "def on_doctype_update(" in rp and "add_unique" in rp and '"employee", "from_month"' in rp
+    v = PY[PY.index("def validate_rate("):]
+    v = v[:v.index("\n\n\n")]
+    assert "`tabPARIS Pay Rate`" in v and v.count("for update") >= 2
+    # 2: who left before the month gets no salary for it, whatever else is on his row
+    sh = PY[PY.index("def monthly_sheet("):]
+    sh = sh[:sh.index("\n\n\n")]
+    assert "left = " in sh and "0.0 if e in left" in sh
+    # 3: the screen asks quietly: an accountant or a manager gets no red window for the owner's list or the sheet
+    js = (APP / "paris_erp/page/paris_payroll/paris_payroll.js").read_text(encoding="utf-8")
+    assert js.count("{ silent: true }") >= 2
+    # 5: a salesperson with no commission rule is shown, not silently 0
+    assert "no_commission_rule" in js

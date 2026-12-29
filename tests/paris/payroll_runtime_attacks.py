@@ -299,7 +299,19 @@ def _run():
     check("a_branch_manager_reads_no_salary_through_the_desk", lambda: (not as_user(U["mgr_a"], lambda: frappe.get_list("PARIS Pay Rate", pluck="name")), ""))
     check("the_owner_sees_the_pending_list", lambda: (isinstance(as_user(OWNER, lambda: PY.pending_adjustments()), list), ""))
     check("the_accountant_does_not_see_the_pending_list", lambda: refused(lambda: as_user(U["acc"], lambda: PY.pending_adjustments()), "OWNER_ONLY"))
-    check("a_bad_approve_value_is_refused", lambda: raises(lambda: as_user(OWNER, lambda: PY.decide_adjustment(B1["name"], "maybe", why()))))
+    B4 = adj(U["acc"], E["seller"], "Bonus", 7)
+    frappe.db.commit()
+    check("a_bad_approve_value_is_refused", lambda: refused(lambda: as_user(OWNER, lambda: PY.decide_adjustment(B4["name"], "maybe", why())), "BAD_PAYLOAD"))
+    frappe.db.rollback()
+    check("a_bad_approve_value_leaves_it_pending", lambda: (frappe.db.get_value("PARIS Pay Adjustment", B4["name"], "status") == "Pending", ""))
+    check("two_salaries_for_one_month_are_refused", lambda: raises(lambda: rate(OWNER, E["seller"], 4100)))
+    frappe.db.rollback()
+    # review 2 #4: SELF through the salesperson linked to his login, when his Employee record has no login
+    E2 = make_employee("NOLOGIN")
+    sp2 = as_user(OWNER, lambda: ST.save_sales_person(f"TEST PAY mgr as seller {TAG}", WA, user=U["mgr_a"]))["name"]
+    frappe.db.set_value("Sales Person", sp2, "employee", E2, update_modified=False)
+    frappe.db.commit()
+    check("nobody_records_about_himself_through_his_salesperson", lambda: refused(lambda: adj(U["mgr_a"], E2, "Bonus", 10), "SELF"))
     check("the_csv_has_the_rows", lambda: (f"TEST PAY SELLER {TAG}" in body and "4000" in body, body[:120]))
 
 try:
