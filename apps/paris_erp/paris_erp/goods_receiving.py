@@ -4,8 +4,8 @@ pending(): the submitted Purchase Orders coming to the caller's branch (an order
 the branch's stock keeper (his one PARIS Stock Keeper warehouse) or a branch manager (his branches); the owner sees every branch. Each line
 carries its code, name, unit and quantities only (SAFE_LINE): no rate, amount, price or total is read into the answer.
 count(purchase_order, lines, note): what he counted, per order line. The server makes a DRAFT Purchase Receipt from the order, line by line
-(purchase_order / purchase_order_item set, the order's rate, unit, accounts and taxes copied on the server: the prices never reach him; not
-ERPNext's make_purchase_receipt, which asks the caller for read and create rights the branch staff do not have), with the counted
+(ERPNext's own order-to-receipt mapping, run on the server without asking him for rights on buying documents: the prices never reach
+him), with the counted
 quantities in his branch, and never submits it: the owner or the accountant checks and submits it on the desk. Every difference from what was
 still due is in the answer and in the audit log (goods_counted). One draft per order at a time (BUSY until it is submitted or deleted).
 Refusals: NOT_A_RECEIVER (not a keeper, manager or the owner), NOT_YOUR_BRANCH, BAD_PAYLOAD, BUSY."""
@@ -51,15 +51,22 @@ def _branches(user):
 
 
 def _lines(po, br):
-    rows = frappe.get_all(POI, filters={"parent": po, "parenttype": PO}, fields=["name", "item_code", "item_name", "uom", "qty", "received_qty", "warehouse"],
-                          order_by="idx asc")
+    rows = frappe.get_all(POI, filters={"parent": po, "parenttype": PO, "delivered_by_supplier": ["!=", 1]},
+                          fields=["name", "item_code", "item_name", "uom", "qty", "received_qty", "warehouse"], order_by="idx asc")
     return [{"row": r.name, "item_code": r.item_code, "item_name": r.item_name, "uom": r.uom, "ordered": flt(r.qty), "received": flt(r.received_qty),
              "due": max(0.0, flt(r.qty) - flt(r.received_qty)), "warehouse": r.warehouse} for r in rows if br is None or r.warehouse in br]
 
 
-def _busy(po):
+def _busy(po, lock=False):
+    # lock=True inside count(): a locking read sees the latest committed drafts (a plain read keeps the request's old snapshot under
+    # REPEATABLE READ, so a second count that waited on the order's lock would not see the first one's draft)
     return frappe.db.sql(f"""select distinct pr.name from `tab{PR}` pr join `tab{PRI}` i on i.parent = pr.name
-                             where pr.docstatus = 0 and i.purchase_order = %s""", (po,), pluck=True)
+                             where pr.docstatus = 0 and i.purchase_order = %s{" for update" if lock else ""}""", (po,), pluck=True)
+
+
+def _open_order(po):
+    h = frappe.db.get_value(PO, po, ["docstatus", "status", "per_received"], as_dict=True)
+    return bool(h) and h.docstatus == 1 and h.status not in ("Closed", "Completed", "On Hold") and flt(h.per_received) < 100
 
 
 @frappe.whitelist(methods=["GET"])
@@ -84,18 +91,46 @@ def pending():
     return {"branches": br, "orders": out}
 
 
+def _draft(purchase_order, counted, mine):
+    """ERPNext's own Purchase Order -> Purchase Receipt mapping (the same table map as its make_purchase_receipt, and its set_missing_values:
+    rates, taxes, discounts, address, linked request and sales order carried from the order on the server), mapped without asking the
+    caller for read / create rights on buying documents (branch staff never get them), keeping only the counted lines at the counted
+    pieces."""
+    from erpnext.buying.doctype.purchase_order.purchase_order import set_missing_values
+    from frappe.model.mapper import get_mapped_doc
+
+    def update_item(obj, target, source_parent):
+        q = counted[obj.name]
+        target.qty = q
+        target.received_qty = q
+        target.stock_qty = q * flt(obj.conversion_factor)
+        target.amount = q * flt(obj.rate)
+        target.base_amount = q * flt(obj.rate) * flt(source_parent.conversion_rate)
+
+    return get_mapped_doc(PO, purchase_order, {
+        PO: {"doctype": PR, "field_map": {"supplier_warehouse": "supplier_warehouse"}, "validation": {"docstatus": ["=", 1]}},
+        POI: {"doctype": PRI,
+              "field_map": {"name": "purchase_order_item", "parent": "purchase_order", "bom": "bom", "material_request": "material_request",
+                            "material_request_item": "material_request_item", "sales_order": "sales_order", "sales_order_item": "sales_order_item",
+                            "wip_composite_asset": "wip_composite_asset"},
+              "postprocess": update_item,
+              "condition": lambda d: d.name in mine and flt(counted.get(d.name)) > 0 and d.delivered_by_supplier != 1},
+        "Purchase Taxes and Charges": {"doctype": "Purchase Taxes and Charges", "reset_value": True},
+    }, None, set_missing_values, ignore_permissions=True)
+
+
 @frappe.whitelist(methods=["POST"])
 def count(purchase_order: str, lines, note: str | None = None):
-    from frappe.utils import nowdate
-
     from paris_erp import audit_log
 
     user = frappe.session.user
     br = _branches(user)
-    if not isinstance(purchase_order, str) or not frappe.db.exists(PO, purchase_order) or frappe.db.get_value(PO, purchase_order, "docstatus") != 1:
+    if not isinstance(purchase_order, str) or not frappe.db.exists(PO, purchase_order):
         _refuse("BAD_PAYLOAD", _("Unknown purchase order."), frappe.ValidationError)
     frappe.db.sql(f"select name from `tab{PO}` where name = %s for update", (purchase_order,))        # one count at a time per order
-    mine = {x["row"]: x for x in _lines(purchase_order, br)}
+    if not _open_order(purchase_order):
+        _refuse("NOT_OPEN", _("This order is not waiting for goods."), frappe.ValidationError)
+    mine = {x["row"]: x for x in _lines(purchase_order, br) if x["due"] > 0}
     if not mine:
         _refuse("NOT_YOUR_BRANCH", _("This order does not come to your branch."))
     try:
@@ -111,25 +146,10 @@ def count(purchase_order: str, lines, note: str | None = None):
                 frappe.ValidationError)
     if not counted or not any(v > 0 for v in counted.values()):
         _refuse("BAD_PAYLOAD", _("Type what you counted."), frappe.ValidationError)
-    if _busy(purchase_order):
+    if _busy(purchase_order, lock=True):
         _refuse("BUSY", _("A count of this order is already waiting for the owner or the accountant."), frappe.ValidationError)
-    po = frappe.get_doc(PO, purchase_order)
-    doc = frappe.new_doc(PR)
-    doc.update({"supplier": po.supplier, "company": po.company, "currency": po.currency, "conversion_rate": po.conversion_rate,
-                "buying_price_list": po.buying_price_list, "price_list_currency": po.price_list_currency, "plc_conversion_rate": po.plc_conversion_rate,
-                "posting_date": nowdate(), "taxes_and_charges": po.get("taxes_and_charges")})
-    keep = []
-    for it in po.items:
-        q = counted.get(it.name)
-        if q and it.name in mine:
-            keep.append(doc.append("items", {"item_code": it.item_code, "item_name": it.item_name, "description": it.description, "uom": it.uom,
-                                             "stock_uom": it.stock_uom, "conversion_factor": it.conversion_factor, "qty": q, "received_qty": q,
-                                             "rate": it.rate, "price_list_rate": it.price_list_rate, "discount_percentage": it.discount_percentage,
-                                             "warehouse": it.warehouse, "purchase_order": po.name, "purchase_order_item": it.name,
-                                             "cost_center": it.get("cost_center"), "expense_account": it.get("expense_account"), "project": it.get("project")}))
-    for t in po.get("taxes") or []:
-        doc.append("taxes", {k: t.get(k) for k in ("charge_type", "account_head", "description", "rate", "cost_center", "category", "add_deduct_tax",
-                                                   "included_in_print_rate", "row_id")})
+    doc = _draft(purchase_order, counted, mine)
+    keep = list(doc.items)
     if br is not None and len({it.warehouse for it in keep}) == 1:
         doc.set_warehouse = keep[0].warehouse
     doc.remarks = cstr(note).strip()[:500] or None

@@ -27,7 +27,7 @@ ${o.waiting_draft ? `<div class="text-muted">${esc("عدّك اتسجل ومست
 								(l) =>
 									`<tr><td>${esc(l.item_name || l.item_code)}<div class="text-muted small">${esc(l.item_code)}</div></td><td>${n(l.due)} ${esc(l.uom || "")}</td><td>${n(
 										l.received
-									)}</td><td><input class="form-control input-sm" inputmode="numeric" data-row="${esc(l.row)}" value="${n(l.due)}" ${o.waiting_draft ? "disabled" : ""}></td></tr>`
+									)}</td><td><input class="form-control input-sm" inputmode="numeric" data-row="${esc(l.row)}" value="" placeholder="${esc("اكتب العدد")}" ${o.waiting_draft ? "disabled" : ""}></td></tr>`
 							)
 							.join("")}</table>
 <input class="form-control input-sm" placeholder="ملاحظة (اختياري)" data-note="1" ${o.waiting_draft ? "disabled" : ""}>
@@ -37,9 +37,29 @@ ${o.waiting_draft ? `<div class="text-muted">${esc("عدّك اتسجل ومست
 			: `<div class="text-muted" style="padding:20px">${esc("مفيش بضاعة جاية لفرعك دلوقتي.")}</div>`;
 	}
 
+	function readCount(v) {
+		const t = String(v == null ? "" : v)
+			.trim()
+			.replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+			.replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+			.replace(/[\u066b٫,]/g, ".");
+		return /^\d+(\.\d+)?$/.test(t) ? Number(t) : null;
+	}
+
 	$body.on("click", "button[data-count]", async (e) => {
 		const box = e.currentTarget.closest("[data-po]");
-		const lines = Array.from(box.querySelectorAll("input[data-row]")).map((i) => ({ row: i.dataset.row, qty: Number(String(i.value).replace(/[^\d.]/g, "")) || 0 }));
+		// a blind count: every box empty until he types what he counted; Arabic digits read as numbers; a box left empty or unreadable is refused,
+		// never sent as 0 (that would record a false shortage)
+		const lines = [];
+		for (const i of box.querySelectorAll("input[data-row]")) {
+			const q = readCount(i.value);
+			if (q === null) {
+				frappe.msgprint(esc("اكتب العدد اللي وصل في كل سطر، ولو موصلش حاجة اكتب 0."), "استلام بضاعة");
+				i.focus();
+				return;
+			}
+			lines.push({ row: i.dataset.row, qty: q });
+		}
 		const note = (box.querySelector("input[data-note]") || {}).value || "";
 		try {
 			const r = await frappe.call({ method: "paris_erp.goods_receiving.count", args: { purchase_order: e.currentTarget.dataset.count, lines: JSON.stringify(lines), note }, freeze: true });

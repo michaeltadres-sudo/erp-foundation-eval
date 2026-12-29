@@ -514,6 +514,8 @@ def approve(name: str, note: str | None = None):
     owner = is_owner(user) or _owner_view(user)
     if not owner and same_user(doc.recorded_by, user):
         _refuse("FOUR_EYES", _("The person who recorded an expense does not approve it."))
+    if not owner and cint(doc.no_receipt):            # D-145 item 6: an expense with no receipt photo waits for the owner himself
+        _refuse("OWNER_ONLY", _("An expense recorded without a receipt photo is approved by the owner only."))
     _owner_session(f"approval of branch expense {doc.name}")
     has_permission("EXP-VIEW", doc=doc)              # the PARIS rule, not the role table (D-097)
     _post(doc, "Owner" if owner else "Granted", user)

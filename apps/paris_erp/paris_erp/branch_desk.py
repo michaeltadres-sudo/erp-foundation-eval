@@ -53,7 +53,9 @@ def overview():
     try:
         from paris_erp import stocktake
 
-        st = [s for s in (stocktake.list_stocktakes() or {}).get("stocktakes", []) if s.get("status") in OPEN_STOCKTAKES]
+        st = []
+        for status in OPEN_STOCKTAKES:          # one call per open status: the newest-100 list alone could hide an older open stocktake
+            st += [s for s in (stocktake.list_stocktakes(status=status) or {}).get("stocktakes", []) if s.get("status") == status]
     except frappe.PermissionError:
         frappe.local.message_log = []
         st = []
@@ -65,7 +67,7 @@ def overview():
                                     min(d.s_warehouse) as from_branch, min(d.t_warehouse) as to_branch, count(*) as lines, sum(d.qty) as qty
                              from `tabStock Entry` se join `tabStock Entry Detail` d on d.parent = se.name and d.parenttype = 'Stock Entry'
                              where se.docstatus = 1 and se.purpose = 'Material Transfer'
-                               and ifnull(se.paris_receipt_status, '') not in ('Received', 'Received with difference') {cond}
+                               and se.paris_receipt_status = 'Pending' {cond}
                              group by se.name, se.posting_date, se.paris_receipt_status order by se.posting_date asc limit {LIMIT}""", args, as_dict=True)
     transfers = [{"name": r.name, "posting_date": cstr(r.posting_date), "from_branch": r.from_branch, "to_branch": r.to_branch, "lines": r.lines,
                   "qty": flt(r.qty)} for r in rows]
