@@ -1,7 +1,7 @@
 """Group C, D-145 item 3: GOODS RECEIVING AT THE BRANCH, QUANTITIES ONLY (desk page paris-goods-receiving, «استلام بضاعة»).
 The branch's stock keeper or manager sees the submitted Purchase Orders coming to HIS branch and not fully received, and types what he
 counted. Not one price reaches him: the answers carry codes, names, units and quantities only. The count makes a DRAFT Purchase Receipt from
-the order (ERPNext's own make_purchase_receipt, so the prices come from the order on the server) with the counted quantities, logs every
+the order (built on the server, line by line, so the prices come from the order) with the counted quantities, logs every
 difference from what was still due, and never submits it: the owner or the accountant submits it on the desk. One draft per order at a
 time. Runtime: tests/paris/goods_receiving_runtime_attacks.py."""
 import json
@@ -15,7 +15,9 @@ PAGE = APP / "paris_erp/page/paris_goods_receiving"
 
 def test_the_server():
     assert "@frappe.whitelist(methods=[\"GET\"])\ndef pending(" in GR and "@frappe.whitelist(methods=[\"POST\"])\ndef count(" in GR
-    assert "make_purchase_receipt" in GR and ".submit(" not in GR
+    # the receipt is built line by line from the order on the server (ERPNext's make_purchase_receipt asks the caller for read / create rights
+    # on buying documents, which branch staff never get): each line points at its order line
+    assert '"purchase_order_item": it.name' in GR and ".submit(" not in GR and "def sanctioned(" in GR
     for code in ("NOT_A_RECEIVER", "NOT_YOUR_BRANCH", "BUSY", "BAD_PAYLOAD"):
         assert code in GR, code
     assert "keeper_branch(" in GR and "manages_branch(" in GR

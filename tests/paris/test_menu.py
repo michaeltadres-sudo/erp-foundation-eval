@@ -268,10 +268,10 @@ def test_role_screens_scope_is_unchanged():
     salesperson their own attendance. The test still pins the scope exactly: any other change fails it."""
     assert RS.SCOPE[RS.MANAGER]["pages"] == frozenset({"paris-pos", "paris-approvals", "paris-cash-handover", "paris-daily-report", "paris-damaged",
                                                        "paris-month-close", "paris-branch-rank", "paris-attendance",
-                                                       "paris-branch-desk"})      # D-072 (29 Dec): D-145 item 2, the branch manager's one screen
+                                                       "paris-branch-desk", "paris-goods-receiving"})      # D-072 (29 Dec): D-145 items 2 and 3
     assert RS.SCOPE[RS.ACCOUNTANT]["pages"] == frozenset({"paris-cash-handover", "paris-damaged", "paris-month-close", "paris-attendance"})
     assert RS.SCOPE[RS.CASHIER]["pages"] == frozenset({"paris-pos", "paris-attendance"})
-    assert RS.SCOPE[RS.SALES]["pages"] == frozenset({"paris-attendance"}) and RS.SCOPE[RS.KEEPER]["pages"] == frozenset()
+    assert RS.SCOPE[RS.SALES]["pages"] == frozenset({"paris-attendance"}) and RS.SCOPE[RS.KEEPER]["pages"] == frozenset({"paris-goods-receiving"})      # D-072: D-145 item 3
     assert RS.ALWAYS_PAGES == frozenset({"paris-home", "print"})
 
 
