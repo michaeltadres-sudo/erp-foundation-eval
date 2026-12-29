@@ -66,6 +66,15 @@ def is_owner_drawer(profile):
     return bool(marked) and _listed(profile) == [owner]
 
 
+def guard_drawer(doc, method=None):
+    """POS Profile before_validate (paris-features 52551692542): the owner's drawer is changed by the owner himself only, refused before
+    ERPNext's own checks (which would answer another reason first, such as an open shift)."""
+    if frappe.flags.in_install or frappe.flags.in_migrate:
+        return
+    if not doc.is_new() and cint(frappe.db.get_value(PROFILE, doc.name, FIELD)) and not owner_himself():
+        frappe.throw(_("[OWNER_ONLY] The owner's own drawer is changed by the owner only, signed in as himself (D-148)."), frappe.PermissionError)
+
+
 def validate_profile(doc, method=None):
     """POS Profile validate (D-148): the mark is set or removed only by the owner himself; a marked profile lists the owner alone."""
     if frappe.flags.in_install or frappe.flags.in_migrate:
