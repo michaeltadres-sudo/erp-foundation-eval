@@ -124,13 +124,14 @@ def _rank_key(c):
             str(c.get("first_seen") or ""), str(c.get("name") or ""))
 
 
-def rank(cards, limit):
-    """The top cards: Critical, then stocktake differences, then severity, amount, age; at most 2 from one manager (Critical and ST1 excepted)."""
+def rank(cards, limit, per_manager=2):
+    """The top cards: Critical, then stocktake differences, then severity, amount, age; for the morning message at most 2 from one manager
+    (Critical and ST1 excepted). The screen passes per_manager=None: it always has every card."""
     out, per = [], {}
     for c in sorted(cards or [], key=_rank_key):
         special = c.get("severity") == "Critical" or c.get("check_id") == "ST1"
         m = c.get("manager")
-        if not special and per.get(m, 0) >= 2:
+        if per_manager is not None and not special and per.get(m, 0) >= per_manager:
             continue
         if not special:
             per[m] = per.get(m, 0) + 1

@@ -13,7 +13,8 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import add_to_date, cint, cstr, flt, get_datetime
+from pymysql.err import IntegrityError
+from frappe.utils import add_to_date, cint, cstr, flt, get_datetime, getdate, now_datetime
 
 from paris_erp import clock
 from paris_erp import team_checks as C
@@ -62,7 +63,7 @@ def on_trash_locked(doc, method=None):
 
 def team_permission(doc=None, ptype=None, user=None):
     user = user or frappe.session.user
-    return _is_owner(user) and ptype in ("read", "report", "print", "export")
+    return _is_owner(user) and ptype in ("read", "select", "report", "print", "export")
 
 
 def team_query(user=None):
@@ -93,7 +94,7 @@ def _set(name, values):
 
 def _event(card, event, old_state=None, new_state=None, old_amount=None, new_amount=None, note=None):
     _insert({"doctype": EVENT, "card": card, "event": event, "old_state": old_state, "new_state": new_state, "by_user": frappe.session.user,
-             "on": clock.now(), "old_amount": old_amount, "new_amount": new_amount, "note": cstr(note)[:300] or None})
+             "on": now_datetime(), "old_amount": old_amount, "new_amount": new_amount, "note": cstr(note)[:300] or None})
 
 
 # ---------------------------------------------------------------- settings
@@ -129,8 +130,10 @@ def validate_settings(doc, method=None):
         _refuse("BAD_PAYLOAD", _("The team's morning time is HH:MM, from 07:45 to before 22:00."), frappe.ValidationError)
     doc.team_round_time = t
     before = doc.get_doc_before_save()
-    if cint(doc.get("team_enabled")) and not (before and cint(before.get("team_enabled"))):
-        doc.team_started_on = clock.now()
+    was_on = cint(before.get("team_enabled")) if before else cint(_setting("team_enabled", 0))
+    old_start = before.get("team_started_on") if before else _setting("team_started_on")
+    # review 1 #3: the switch-on time is the program's alone (moving it would silence one-off facts): set at switch-on, never by hand
+    doc.team_started_on = now_datetime() if (cint(doc.get("team_enabled")) and not was_on) else old_start
 
 
 def round_due(now, round_time, done_today):
@@ -142,7 +145,8 @@ def round_due(now, round_time, done_today):
 
 # ---------------------------------------------------------------- the round
 def _ctx():
-    now = clock.now()
+    # review 1 #2: the documents' own clock (System Settings, as now_datetime writes submitted_on, period_start_date, posting_date)
+    now = now_datetime()
     started = _setting("team_started_on")
     return {"as_of": now, "today": now.date(), "companies": frappe.get_all("Company", pluck="name"),
             "started_on": get_datetime(started) if started else None}
@@ -166,31 +170,57 @@ def _done_today(kind, day):
 
 
 def run_round(kind="morning", force=False):
-    """One round of every built check. A named lock: two workers never run it together; a day row: the morning round runs once a day."""
+    """One round of every built check. A named lock (two workers never run it together) and, for the morning round, a unique day row claimed
+    first (review 1 #7: the snapshot is refreshed after the lock, and a second worker's claim fails on the unique key)."""
     got = frappe.db.sql("select get_lock('paris_team_round', 0)")[0][0]
     if not cint(got):
         return {"skipped": "locked"}
     try:
+        frappe.db.commit()                      # a fresh snapshot: what another worker committed before the lock is seen
         ctx = _ctx()
         if not force and _done_today(kind, ctx["today"]):
             return {"skipped": "done"}
+        key = f"{kind}|{ctx['today']}" if kind == "morning" else None
+        try:
+            claim = _insert({"doctype": RUN, "round": kind, "day": ctx["today"], "check_id": "_round", "manager": "", "started": ctx["as_of"],
+                             "outcome": "incomplete", "complete": 0, "as_of": ctx["as_of"], "round_key": key})
+        except (frappe.UniqueValidationError, frappe.DuplicateEntryError, IntegrityError):
+            frappe.db.rollback()
+            return {"skipped": "done"}
+        _wake_snoozed(ctx["as_of"])
         results = []
         for m in L.MANAGERS:
             for check_id in m["checks"]:
                 results.append(_run_check(kind, m["id"], check_id, ctx))
-        open_n = frappe.db.count(CARD, {"state": ["in", list(L.OPEN_STATES)]})
+        open_n = _open_count(ctx["as_of"])
         state = L.team_state(results, open_n)
-        _insert({"doctype": RUN, "round": kind, "day": ctx["today"], "check_id": "_round", "manager": "", "started": ctx["as_of"],
-                 "ended": clock.now(), "outcome": "ok" if state == "all_fine" else ("cards" if state == "needs_you" else "incomplete"),
-                 "cards": open_n, "complete": int(state != "could_not_check"), "as_of": ctx["as_of"]})
+        with _writing():
+            frappe.db.set_value(RUN, claim.name, {"ended": now_datetime(), "cards": open_n, "complete": int(state != "could_not_check"),
+                                                  "outcome": "ok" if state == "all_fine" else ("cards" if state == "needs_you" else "incomplete")})
         frappe.db.commit()
         return {"state": state, "results": results, "open": open_n}
     finally:
         frappe.db.sql("select release_lock('paris_team_round')")
 
 
+def _visible(as_of, fields):
+    """Open cards, a snoozed one only once its day has come (review 1 #5: a snooze hides the card from the screen and the count until then)."""
+    rows = frappe.get_all(CARD, filters={"state": ["in", [x for x in L.OPEN_STATES if x != "snoozed"]]}, fields=fields, limit_page_length=0)
+    return rows + frappe.get_all(CARD, filters={"state": "snoozed", "snooze_until": ["<=", as_of]}, fields=fields, limit_page_length=0)
+
+
+def _open_count(as_of):
+    return len(_visible(as_of, ["name"]))
+
+
+def _wake_snoozed(as_of):
+    for r in frappe.get_all(CARD, filters={"state": "snoozed", "snooze_until": ["<=", as_of]}, pluck="name", limit_page_length=0):
+        _set(r, {"state": "seen", "snooze_until": None})
+        _event(r, "snooze_ended", "snoozed", "seen")
+
+
 def _run_check(kind, manager, check_id, ctx):
-    started = clock.now()
+    started = now_datetime()
     out = {"check_id": check_id, "manager": manager, "outcome": "not_installed", "complete": False, "cards": 0}
     if _installed(check_id):
         frappe.db.savepoint("paris_team_check")
@@ -202,10 +232,13 @@ def _run_check(kind, manager, check_id, ctx):
             _close_gone(check_id, res, keys, ctx["as_of"])
             out.update(outcome=res["outcome"], complete=bool(res["complete"]), cards=len(res["cards"]))
         except Exception as exc:  # noqa: BLE001  (one failing check never hides the others; no figure in the run row)
-            frappe.db.rollback(save_point="paris_team_check")
+            try:
+                frappe.db.rollback(save_point="paris_team_check")
+            except Exception:  # noqa: BLE001  (a deadlock already rolled the whole transaction back: nothing to undo)
+                pass
             frappe.local.message_log = []
             out.update(outcome="failed", complete=False, error=type(exc).__name__)
-    _insert({"doctype": RUN, "round": kind, "day": ctx["today"], "manager": manager, "check_id": check_id, "started": started, "ended": clock.now(),
+    _insert({"doctype": RUN, "round": kind, "day": ctx["today"], "manager": manager, "check_id": check_id, "started": started, "ended": now_datetime(),
              "outcome": out["outcome"], "cards": out["cards"], "complete": int(out["complete"]), "as_of": ctx["as_of"],
              "error_class": out.get("error")})
     return out
@@ -247,7 +280,7 @@ def stocktake_closes(card):
 
 def _close(name, reason, by="فريقك"):
     row = frappe.db.get_value(CARD, name, ["state", "kind", "amount"], as_dict=True)
-    _set(name, {"state": "closed", "closed_on": clock.now(), "closed_by": by, "close_reason": reason,
+    _set(name, {"state": "closed", "closed_on": now_datetime(), "closed_by": by, "close_reason": reason,
                 "open_key": None if row.kind == "S" else frappe.db.get_value(CARD, name, "card_key")})
     _event(name, "closed", row.state, "closed", flt(row.amount), None, reason)
 
@@ -266,18 +299,21 @@ def _close_gone(check_id, res, keys, as_of):
         if r.kind == "S" and clean and (outcome == "ok" or r.card_key not in keys):
             _close(r.name, "اتحل: الحساب طلع سليم")
             continue
-        if r.state == "snoozed" and r.snooze_until and get_datetime(r.snooze_until) <= as_of:
-            _set(r.name, {"state": "seen", "snooze_until": None})
-            _event(r.name, "snooze_ended", "snoozed", "seen")
+        # a one-off fact leaves the open list 14 days after he saw it (kept in the history); a muted standing problem frees its key after 30
+        if r.kind == "O" and r.owner_seen_on and get_datetime(r.owner_seen_on) <= add_to_date(as_of, days=-14):
+            _close(r.name, "اتشاف من 14 يوم")
+        elif r.kind == "S" and r.state in ("dismissed", "wrong") and r.owner_seen_on and get_datetime(r.owner_seen_on) <= add_to_date(as_of, days=-30):
+            _close(r.name, "خلص كتم التنبيه (30 يوم)")
 
 
 def scheduled():
     """*/15: off unless the owner switched the team on; then the morning round once a day from his time."""
     if not enabled():
         return
+    # the owner's time is read on the PARIS clock (his wall clock); the round itself runs in the long queue (heavy checks, time budget)
     now = clock.now()
-    if round_due(now, _setting("team_round_time", DEFAULT_TIME), _done_today("morning", now.date())):
-        run_round("morning")
+    if round_due(now, _setting("team_round_time", DEFAULT_TIME), _done_today("morning", getdate(now_datetime()))):
+        frappe.enqueue("paris_erp.team.run_round", queue="long", timeout=1800, kind="morning", job_id="paris_team_morning", deduplicate=True)
 
 
 # ---------------------------------------------------------------- the owner's screen and actions
@@ -301,7 +337,9 @@ def overview():
                             order_by="creation desc", limit_page_length=200):
         runs.setdefault(r.check_id, r)
     managers = []
-    open_rows = frappe.get_all(CARD, filters={"state": ["in", list(L.OPEN_STATES)]}, fields=CARD_FIELDS, limit_page_length=500)
+    now = now_datetime()
+    open_rows = _visible(now, CARD_FIELDS)
+    snoozed = frappe.db.count(CARD, {"state": "snoozed", "snooze_until": [">", now]})
     for m in L.MANAGERS:
         mine = [runs[c] for c in m["checks"] if c in runs]
         if not m["checks"]:
@@ -316,11 +354,11 @@ def overview():
             status = "cards" if any(c.manager == m["id"] for c in open_rows) else "ok"
         managers.append({"id": m["id"], "name_ar": m["name_ar"], "status": status, "last": str(max((x.ended for x in mine), default="") or ""),
                          "open": sum(1 for c in open_rows if c.manager == m["id"]), "waiting": m.get("waiting")})
-    cards = [_card_out(r) for r in L.rank([dict(r) for r in open_rows], 500)]
+    cards = [_card_out(r) for r in L.rank([dict(r) for r in open_rows], len(open_rows) or 1, per_manager=None)]
     closed = frappe.get_all(CARD, filters={"state": "closed"}, fields=CARD_FIELDS, order_by="closed_on desc", limit_page_length=20)
     last_round = frappe.get_all(RUN, filters={"check_id": "_round"}, fields=["day", "ended", "outcome"], order_by="creation desc", limit_page_length=1)
     return {"enabled": enabled(), "round_time": _parse_time(_setting("team_round_time", DEFAULT_TIME)), "managers": managers, "cards": cards,
-            "needs_you": len(cards), "urgent": sum(1 for c in cards if c["severity"] in ("High", "Critical")),
+            "needs_you": len(cards), "snoozed": snoozed, "urgent": sum(1 for c in cards if c["severity"] in ("High", "Critical")),
             "closed": [dict(name=c.name, headline=c.headline, closed_on=str(c.closed_on or ""), close_reason=c.close_reason) for c in closed],
             "last_round": dict(last_round[0]) if last_round else None, "state_ar": L.STATE_AR, "outcome_ar": L.OUTCOME_AR}
 
@@ -354,14 +392,14 @@ def act(card: str, action: str, expected_state: str, reason: str | None = None, 
         _refuse("REASON_REQUIRED", _("Write why (a few words)."), frappe.ValidationError)
     vals = {"state": new}
     if new in ("seen", "mine") or not r.owner_seen_on:
-        vals["owner_seen_on"] = r.owner_seen_on or clock.now()
+        vals["owner_seen_on"] = r.owner_seen_on or now_datetime()
     if new == "snoozed":
         d = cint(days)
         if d not in (1, 3, 7):
             _refuse("BAD_PAYLOAD", _("A snooze is 1, 3 or 7 days."), frappe.ValidationError)
-        vals["snooze_until"] = add_to_date(clock.now(), days=d)
+        vals["snooze_until"] = add_to_date(now_datetime(), days=d)
     if new == "closed":
-        vals.update(closed_on=clock.now(), closed_by=frappe.session.user, close_reason=why, open_key=None if r.kind == "S" else r.card_key)
+        vals.update(closed_on=now_datetime(), closed_by=frappe.session.user, close_reason=why, open_key=None if r.kind == "S" else r.card_key)
     if new in ("dismissed", "wrong"):
         vals["close_reason"] = why
     _set(card, vals)
@@ -377,7 +415,7 @@ def run_now():
     """The owner runs a round now (once in 10 minutes), also while the switch is off: the cards wait on his screen, nothing is sent."""
     _owner_only()
     last = frappe.get_all(RUN, filters={"round": "now", "check_id": "_round"}, fields=["started"], order_by="creation desc", limit_page_length=1)
-    if last and get_datetime(last[0].started) > add_to_date(clock.now(), minutes=-10):
+    if last and get_datetime(last[0].started) > add_to_date(now_datetime(), minutes=-10):
         _refuse("TOO_SOON", _("The team ran a few minutes ago; try again in ten minutes."), frappe.ValidationError)
     out = run_round("now", force=True)
     return {"state": out.get("state"), "open": out.get("open"), "skipped": out.get("skipped"),

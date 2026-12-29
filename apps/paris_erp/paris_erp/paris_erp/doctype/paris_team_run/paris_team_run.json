@@ -18,7 +18,8 @@
   "complete",
   "as_of",
   "error_class",
-  "notes"
+  "notes",
+  "round_key"
  ],
  "fields": [
   {
@@ -98,6 +99,13 @@
    "fieldtype": "Small Text",
    "label": "ملاحظات",
    "read_only": 1
+  },
+  {
+   "fieldname": "round_key",
+   "fieldtype": "Data",
+   "label": "مفتاح الجولة",
+   "read_only": 1,
+   "unique": 1
   }
  ],
  "links": [],

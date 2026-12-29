@@ -6,6 +6,7 @@ import frappe
 from frappe.utils import add_days, flt, get_datetime, getdate
 
 from paris_erp import branch as B
+from paris_erp import daily_report_logic as DRL
 from paris_erp import team_logic as L
 
 ROUTES = {"approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
@@ -30,6 +31,7 @@ def _branch_name(b):
 
 # ---------------------------------------------------------------- the executive manager
 SKIP_SOURCES = {"stocktake", "transfer", "purchase_order", "month_close"}       # their own managers raise them (design 2.4)
+LIMIT = 200          # the approvals inbox reads at most this many rows of a source
 
 
 def ex1(ctx):
@@ -37,7 +39,9 @@ def ex1(ctx):
     from paris_erp import approvals
 
     items, states = approvals.collect(None, owner_mode=True)
-    complete = not any(s.get("state") == "error" for s in states)
+    # review 1 #4: a source not read fully (an error, no access, not installed, or a page cut at the inbox's LIMIT) makes the check incomplete,
+    # so no card of it is closed as solved
+    complete = not any(s.get("state") != "ok" or int(s.get("count") or 0) >= LIMIT for s in states if s.get("key") not in SKIP_SOURCES)
     cards = []
     for it in items:
         if it.get("source") in SKIP_SOURCES or not it.get("on"):
@@ -49,7 +53,7 @@ def ex1(ctx):
                            f"{L.safe_name(it.get('label'))}: مستني موافقتك من {L.safe_name(it.get('age_text'))}",
                            ["افتح صندوق الموافقات ووافق أو ارفض"], "approvals", evidence=[{"doctype": it.get("source"), "name": it.get("name")}],
                            amount=it.get("amount"), people=[it.get("by")], source_action="APR-VIEW"))
-    return _done(cards, complete, [s["key"] for s in states if s.get("state") == "error"])
+    return _done(cards, complete, [s["key"] for s in states if s.get("state") != "ok"])
 
 
 def ex2(ctx):
@@ -104,29 +108,24 @@ def ri3(ctx):
     start = max(getdate(add_days(ctx["today"], -7)), getdate(ctx.get("started_on") or "2000-01-01"))
     rows = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "company": ["in", ctx["companies"] or ["-"]],
                                                     "posting_date": ["between", [start, ctx["today"]]], "pos_profile": ["is", "set"]},
-                          fields=["name", "company", "pos_profile", "posting_date", "is_return", "grand_total", "owner"], limit_page_length=0)
+                          fields=["name", "company", "pos_profile", "posting_date", "is_return", "grand_total", "rounded_total", "owner"],
+                          limit_page_length=0)
     cards, days = [], {}
     for r in rows:
         br = B.branch_of_profile(r.pos_profile)
-        d = days.setdefault((r.company, br, str(r.posting_date)), {"returns": 0, "rvalue": 0.0, "sales": 0, "svalue": 0.0, "people": set()})
-        if r.is_return:
-            d["returns"] += 1
-            d["rvalue"] += abs(flt(r.grand_total))
-            d["people"].add(r.owner)
-            if L.return_severity(abs(flt(r.grand_total))):
-                cards.append(_card("RI3", "O", r.company, br, r.name, "", "High",
-                                   f"مرتجع واحد بـ{abs(flt(r.grand_total)):,.0f} في {_branch_name(br)}",
-                                   ["افتح المرتجع وراجع الفاتورة الأصلية", "ده يتراجع، مش اتهام"], "returns",
-                                   evidence=[{"doctype": "Sales Invoice", "name": r.name}], amount=abs(flt(r.grand_total)), people=[r.owner]))
-        else:
-            d["sales"] += 1
-            d["svalue"] += flt(r.grand_total)
-    for (co, br, day), d in sorted(days.items()):
-        if L.day_returns_severity(d["returns"], d["sales"], d["rvalue"], d["svalue"]):
+        days.setdefault((r.company, br, str(r.posting_date)), []).append(r)
+        amt = abs(DRL._drawer_amount(r))          # the daily report's own figure for an invoice (review 1 #8)
+        if r.is_return and L.return_severity(amt):
+            cards.append(_card("RI3", "O", r.company, br, r.name, "", "High", f"مرتجع واحد بـ{amt:,.0f} في {_branch_name(br)}",
+                               ["افتح المرتجع وراجع الفاتورة الأصلية", "ده يتراجع، مش اتهام"], "returns",
+                               evidence=[{"doctype": "Sales Invoice", "name": r.name}], amount=amt, people=[r.owner]))
+    for (co, br, day), invs in sorted(days.items()):
+        b = DRL.sales_block([dict(i) for i in invs])
+        if L.day_returns_severity(b["returns_count"], b["count"], b["returns_total"], b["total"]):
             cards.append(_card("RI3", "O", co, br, "day", day, "Medium",
-                               f"{d['returns']} مرتجع يوم {day} في {_branch_name(br)} بـ{d['rvalue']:,.0f}",
-                               ["راجع مرتجعات اليوم ده في التقرير اليومي"], "returns", amount=d["rvalue"], quantity=d["returns"],
-                               people=sorted(d["people"])))
+                               f"{b['returns_count']} مرتجع يوم {day} في {_branch_name(br)} بـ{b['returns_total']:,.0f}",
+                               ["راجع مرتجعات اليوم ده في التقرير اليومي"], "returns", amount=b["returns_total"], quantity=b["returns_count"],
+                               people=sorted({i.owner for i in invs if i.is_return})))
     return _done(cards)
 
 
