@@ -225,9 +225,15 @@ def _body(OWNER, OW, T, TC):
                                                      str(r1)[:300]))
     check("an_unusual_case_makes_one_card_per_branch_rule_and_day", lambda: (len(mine("RI1")) == 1 and mine("RI1")[0].severity == "High", str(mine("RI1"))))
     check("open_transfer_suggestions_make_one_card", lambda: (len(frappe.get_all("PARIS Team Card", filters={"check_id": "ST3", "state": ["!=", "closed"]})) == 1, ""))
-    bk = __import__("paris_erp.owner_home", fromlist=["_backup"])._backup()
-    r5 = frappe.get_all("PARIS Team Card", filters={"check_id": "RI5", "state": ["!=", "closed"]}, fields=["name", "severity"])
-    check("an_old_or_missing_backup_makes_a_critical_card", lambda: ((len(r5) >= 1 and r5[0].severity == "Critical") if not bk["ok"] else True, f"{bk} {r5}"))
+    # D-072 (review 1 #1): with PARIS backup on, its own record decides (newest successful run within 26 h); with it off, the files
+    from paris_erp import backup as BK
+    if BK.settings().get("enabled"):
+        last = frappe.db.sql("select max(`finished_at`) from `tabPARIS Backup Run` where `kind` = 'Backup' and `status` = 'Success'")[0][0]
+        bk = {"ok": bool(last) and (frappe.utils.now_datetime() - frappe.utils.get_datetime(last)).total_seconds() <= 26 * 3600, "paris": 1}
+    else:
+        bk = __import__("paris_erp.owner_home", fromlist=["_backup"])._backup()
+    r5 = frappe.get_all("PARIS Team Card", filters={"check_id": "RI5", "state": ["!=", "closed"], "headline": ["not like", "%فشلت%"]}, fields=["name", "severity"])
+    check("an_old_or_missing_backup_makes_a_critical_card", lambda: ((len(r5) == 1 and r5[0].severity == "Critical") if not bk["ok"] else not r5, f"{bk} {r5}"))
     if r5:
         check("the_backup_card_cannot_be_dismissed", lambda: raises(lambda: as_user(OWNER, lambda: T.act(r5[0].name, "dismiss", "new", "TEST reason text here")), "TEAM_STATE"))
         frappe.db.rollback()

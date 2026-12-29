@@ -2,6 +2,8 @@
 check(ctx) -> {"outcome", "complete", "cards", "notes"}. Each reads the calculator or table that feeds the feature's own screen, so a card and
 its screen show the same fact; nothing here writes anything. ctx: as_of (datetime), today (date), companies, started_on (the switch-on time:
 one-off facts from before it are not raised)."""
+import json
+
 import frappe
 from frappe.utils import add_days, flt, get_datetime, getdate
 
@@ -162,16 +164,23 @@ def st3(ctx):
 
 def ri1(ctx):
     """RI1: the F15 unusual cases (PARIS Anomaly) since the switch-on, one card per branch, rule and day, except the rules whose own check
-    is built (COVERED_BY). A cost rule (below cost, stock adjustment) carries no figure on the card."""
+    is built (COVERED_BY). A cost rule (below cost, stock adjustment) carries no figure on the card. The day is the day the case was found.
+    Not yet: one problem, one card by document (design 2.4): a return can still be on an RI3 card and an RI1 card; built with the
+    finance checks (FI1, SA2), which share the same documents."""
     from paris_erp import anomaly_logic as AL
 
     start = max(getdate(add_days(ctx["today"], -7)), getdate(ctx.get("started_on") or "2000-01-01"))
     rules = L.ri1_rules([r["id"] for r in AL.RULES], CHECKS.keys())
     rows = frappe.get_all("PARIS Anomaly", filters={"day": [">=", start], "rule": ["in", rules or ["-"]]},
-                          fields=["name", "rule", "day", "branch", "actor"], order_by="day asc", limit_page_length=0)
+                          fields=["name", "rule", "day", "branch", "actor", "evidence", "documents"], order_by="day asc", limit_page_length=0)
     groups = {}
     for r in rows:
         groups.setdefault((r.branch or "", r.rule, str(r.day)), []).append(r)
+    # review 1 #4: many cancellations stay here, but a group made only of returns is RI3's (it reads every return)
+    for key in [k for k in groups if k[1] == "many_cancels"]:
+        docs = [d[1] for x in groups[key] for d in (json.loads(x.documents or "[]") or []) if d and d[0] == "Sales Invoice"]
+        if docs and all(frappe.db.get_value("Sales Invoice", n, ["is_return", "docstatus"]) == (1, 1) for n in docs):
+            del groups[key]
     cards = []
     for (br, rule, day), items in sorted(groups.items()):
         co = frappe.db.get_value("Warehouse", br, "company") if br else None
@@ -179,8 +188,8 @@ def ri1(ctx):
             continue
         r = items[0]
         cost = AL.RULE[r.rule]["cost"]          # a cost rule's figure stays on its own screen (owner only), never on the card
-        cards.append(_card("RI1", "O", co, br or None, rule, day, L.ri1_severity(rule),
-                           f"{AL.RULE[r.rule]['label_ar']}: {len(items)} حالة يوم {day} في {_branch_name(br)}",
+        cards.append(_card("RI1", "O", co, br or None, rule, day, L.ri1_severity(rule, [x.evidence for x in items]),
+                           f"{AL.RULE[r.rule]['label_ar']}: {len(items)} حالة اتلقت يوم {day} في {_branch_name(br)}",
                            ["افتح الحالات وراجع المستندات", "ده يتراجع، مش اتهام"] + (["الأرقام في شاشة الحالات الغريبة"] if cost else []), "anomaly",
                            evidence=[{"doctype": "PARIS Anomaly", "name": x.name} for x in items[:10]],
                            amount=None, quantity=len(items), people=[x.actor for x in items]))
@@ -188,22 +197,23 @@ def ri1(ctx):
 
 
 def ri5(ctx):
-    """RI5: the program's health as the owner home reads it: the newest backup's age (OH._backup()), and a backup run that failed after the
-    newest good one. Critical; never dismissed. The health events of MON-1 are not in this copy: said in the notes."""
+    """RI5: the program's health. With PARIS backup on, its own record (review 1 #1: PARIS backups go to their target, not to the files the
+    owner home lists): the newest successful backup by finished_at, late after 26 h, and the runs that failed after it (since the switch-on
+    when there was never a good one); with it off, the backup files as the owner home reads them. Critical; never dismissed. The health
+    events of MON-1 are not in this copy: said in the notes."""
+    from paris_erp import backup as BK
     from paris_erp import owner_home as OH
 
-    st = OH._backup()
-    cards = []
-    if not st.get("ok"):
-        head = "مفيش نسخة احتياطية خالص" if st.get("age_h") is None else f"آخر نسخة احتياطية من {int(st['age_h'])} ساعة"
-        cards.append(_card("RI5", "S", None, None, "backup_age", "", "Critical", head, ["راجع النسخ الاحتياطي من الإعدادات"], "backup"))
-    good = frappe.get_all("PARIS Backup Run", filters={"kind": "Backup", "status": "Success"}, fields=["finished_at"], order_by="creation desc",
-                          limit_page_length=1)
-    failed = frappe.get_all("PARIS Backup Run", filters={"kind": "Backup", "status": "Failed", **({"creation": [">", good[0].finished_at]} if good and
-                                                         good[0].finished_at else {})}, fields=["name"], order_by="creation desc", limit_page_length=5)
-    if failed:
-        cards.append(_card("RI5", "S", None, None, "backup_failed", "", "Critical", f"{len(failed)} محاولة نسخ احتياطي فشلت بعد آخر نسخة سليمة",
-                           ["راجع النسخ الاحتياطي من الإعدادات"], "backup", quantity=len(failed)))
+    on = bool(BK.settings().get("enabled"))
+    good = frappe.db.sql("select `finished_at` from `tabPARIS Backup Run` where `kind` = 'Backup' and `status` = 'Success' and `finished_at` is not null "
+                         "order by `finished_at` desc limit 1")
+    last = get_datetime(good[0][0]) if good else None
+    since = last or get_datetime(ctx.get("started_on") or "2000-01-01")
+    failed = frappe.db.sql("select count(*) from `tabPARIS Backup Run` where `kind` = 'Backup' and `status` = 'Failed' and `finished_at` > %s",
+                           (since,))[0][0] if on else 0
+    cards = [_card("RI5", "S", None, None, subject, "", "Critical", head, ["راجع النسخ الاحتياطي من الإعدادات"], "backup",
+                   quantity=int(failed) if subject == "backup_failed" else None)
+             for subject, head in L.backup_cards(on, last, get_datetime(ctx["as_of"]), failed, None if on else OH._backup())]
     return _done(cards, notes=["MON-1 health events are not in this copy"])
 
 

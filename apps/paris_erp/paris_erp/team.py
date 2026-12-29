@@ -190,10 +190,11 @@ def run_round(kind="morning", force=False):
             frappe.local.message_log = []
             return {"skipped": "done"}
         _wake_snoozed(ctx["as_of"])
+        wday = _transfer_day()
         results = []
         for m in L.MANAGERS:
             for check_id in m["checks"]:
-                if L.due(check_id, getdate(ctx["today"]).weekday(), kind):          # a weekly check runs on Saturday or when he asks
+                if L.due(check_id, getdate(ctx["today"]).weekday(), kind, weekly_day=wday):      # a weekly check on the transfer screen's day
                     results.append(_run_check(kind, m["id"], check_id, ctx))
         open_n = _open_count(ctx["as_of"])
         state = L.team_state(results, open_n)
@@ -215,6 +216,17 @@ def _visible(as_of, fields):
 
 def _open_count(as_of):
     return len(_visible(as_of, ["name"]))
+
+
+def _transfer_day():
+    """The weekday the transfer screen runs its analysis (its own settings, default Saturday); ST3 follows it (review 1 #6)."""
+    try:
+        from paris_erp import transfer_suggest as TS
+
+        return int(TS.settings().get("trs_run_weekday", L.SATURDAY))
+    except Exception:  # noqa: BLE001  (a damaged setting: the default day)
+        frappe.clear_messages()
+        return L.SATURDAY
 
 
 def _wake_snoozed(as_of):

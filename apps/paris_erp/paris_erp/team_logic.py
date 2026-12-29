@@ -31,20 +31,44 @@ CLOSES_ONLY_BY_ITSELF = {"ST1"}
 WEEKLY = {"ST3"}
 SATURDAY = 5          # Python's weekday(): Monday is 0
 # an F15 rule whose problem has its own check: once that check is built, RI1 leaves the rule to it (one problem, one card)
-COVERED_BY = {"many_cancels": "RI3", "cash_diff_repeat": "FI1", "high_discount": "SA2"}
+COVERED_BY = {"cash_diff_repeat": "FI1", "high_discount": "SA2"}
+NO_ORIGINAL = "without an original invoice"      # the F15 finding's own words (anomaly_logic.return_no_original)
+BACKUP_LATE_HOURS = 26                            # as the backup screen (backup_logic.is_late)
 RI1_HIGH = {"price_edited", "after_close"}
 
 
-def due(check_id, weekday, kind):
-    return check_id not in WEEKLY or kind == "now" or int(weekday) == SATURDAY
+def due(check_id, weekday, kind, weekly_day=SATURDAY):
+    return check_id not in WEEKLY or kind == "now" or int(weekday) == int(weekly_day)
 
 
 def ri1_rules(rules, built):
     return [r for r in rules if COVERED_BY.get(r) not in set(built)]
 
 
-def ri1_severity(rule):
-    return "High" if rule in RI1_HIGH else "Medium"
+def ri1_severity(rule, evidences=()):
+    if rule in RI1_HIGH:
+        return "High"
+    if rule == "return_no_original" and any(NO_ORIGINAL in str(e or "") for e in evidences):
+        return "High"
+    return "Medium"
+
+
+def backup_cards(paris_on, last_success, now, failed_after, files_state):
+    """RI5's backup cards as (subject, headline). With PARIS backup on, its own record decides (the newest successful run, late after 26 h,
+    and the runs that failed after it); with it off, the backup files the owner home reads."""
+    out = []
+    if paris_on:
+        if last_success is None:
+            out.append(("backup_age", "مفيش نسخة احتياطية سليمة خالص"))
+        elif (now - last_success).total_seconds() > BACKUP_LATE_HOURS * 3600:
+            out.append(("backup_age", f"آخر نسخة احتياطية سليمة من {int((now - last_success).total_seconds() // 3600)} ساعة"))
+        if failed_after:
+            out.append(("backup_failed", f"{int(failed_after)} محاولة نسخ احتياطي فشلت" + (" بعد آخر نسخة سليمة" if last_success else "")))
+        return out
+    st = files_state or {}
+    if not st.get("ok"):
+        out.append(("backup_age", "مفيش نسخة احتياطية خالص" if st.get("age_h") is None else f"آخر نسخة احتياطية من {int(st['age_h'])} ساعة"))
+    return out
 
 
 # the owner's limits approved in principle on 28 Nov (D1); he changes them later from the settings

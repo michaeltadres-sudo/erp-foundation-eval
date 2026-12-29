@@ -36,7 +36,8 @@ def test_weekly_checks_run_on_saturday_or_when_he_asks():
     assert t.due("ST3", 5, "morning") and not t.due("ST3", 0, "morning") and t.due("ST3", 2, "now")   # Monday is 0, Saturday 5
     assert t.due("RI1", 0, "morning") and t.due("EX2", 3, "morning")
     rr = _fn(PY, "run_round")
-    assert "L.due(check_id, getdate(ctx[\"today\"]).weekday(), kind)" in rr
+    # D-072 (review 1 #6): the weekly day is now the transfer screen's own setting, passed as weekly_day
+    assert "L.due(check_id, getdate(ctx[\"today\"]).weekday(), kind, weekly_day=wday)" in rr
 
 
 def test_ri1_leaves_to_each_built_check_its_own_rule():
@@ -56,7 +57,8 @@ def test_the_checks_read_their_screens_sources():
     st3 = _fn(CH, "st3")
     assert '"PARIS Transfer Suggestion"' in st3 and '"status": "Open"' in st3
     ri5 = _fn(CH, "ri5")
-    assert "OH._backup()" in ri5 and '"Critical"' in ri5 and '"PARIS Backup Run"' in ri5 and '"Failed"' in ri5
+    # D-072 (review 1 #1): the backup run table is read in SQL (by finished_at), so its name is written tabPARIS Backup Run
+    assert "OH._backup()" in ri5 and '"Critical"' in ri5 and "tabPARIS Backup Run" in ri5 and "'Failed'" in ri5
     assert "MON-1" in ri5                                                    # the health events are not in this copy: said in the notes
     for c in ("ST3", "RI1", "RI5"):
         assert f'"{c}": {c.lower()}' in CH
@@ -92,6 +94,6 @@ def test_review_1_fixes():
     assert "one problem, one card" in ri1                                       # 5: said where it is deferred
     # 6: ST3 runs on the transfer screen's own day
     assert t.due("ST3", 2, "morning", weekly_day=2) and not t.due("ST3", 5, "morning", weekly_day=2)
-    assert "trs_run_weekday" in _fn(PY, "run_round")
+    assert "_transfer_day()" in _fn(PY, "run_round") and "trs_run_weekday" in _fn(PY, "_transfer_day")
     # 7: the day is the day the case was found
     assert "اتلقت يوم" in ri1
