@@ -99,8 +99,9 @@ def test_the_page_and_the_menu():
     meta = json.loads((PAGE / "paris_permissions.json").read_text(encoding="utf-8"))
     assert meta["name"] == "paris-permissions" and {r["role"] for r in meta["roles"]} == {"System Manager"}
     js = (PAGE / "paris_permissions.js").read_text(encoding="utf-8")
-    for m in ("catalogue", "people", "person", "set_rule", "stop_all"):
-        assert f"paris_erp.permissions_screen.{m}" in js, m
+    for m in ("people", "person", "set_rule", "stop_all"):         # the person's page carries the catalogue's names itself
+        assert f'"paris_erp.permissions_screen.{m}"' in js, m
+    assert '"GET"' in js and '"POST"' in js
     assert "escape_html" in js and "innerHTML" in js
     for word in ("أسبوع", "شهر", "3 شهور", "من غير نهاية", "السبب", "إيقاف كل صلاحياته", "قبل", "بعد"):
         assert word in js, word

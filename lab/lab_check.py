@@ -674,7 +674,8 @@ OWNER_PAGES = ["/desk/paris-home", "/desk/paris-daily-report", "/desk/paris-appr
 MENU_DEEP_MARK = "/tmp/paris_menu_deep_done"
 # MENU (24 Dec): who has the fixed bar, and doors each person may NOT open, which must not be shown to him (the server refuses them too)
 MENU_EXPECT = {
-    "owner": {"bar": True, "not_shown": ["/desk/paris-permissions"], "limit": 90, "profile": True},
+    # D-072 (29 Dec): D-145 item 7 built the owner's permissions page: it is his door now (shown), so it left not_shown
+    "owner": {"bar": True, "not_shown": [], "limit": 90, "profile": True},
     # D-072 (29 Dec, owner-lab run 52535349440): D-143 opened the daily report and the branch ranking to the branch manager (his branch only,
     # refused by the server for any other: d143_runtime_attacks.py) and month close to the accountant, so those doors are his now
     "manager_br1": {"bar": True, "not_shown": ["/paris-cashflow", "/paris-obligations", "/desk/paris-morning-summary", "/desk/paris-campaigns",
