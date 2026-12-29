@@ -30,7 +30,7 @@ frappe.pages["paris-branch-desk"].on_page_load = function (wrapper) {
 	}
 
 	async function load() {
-		const d = await frappe.xcall("paris_erp.branch_desk.overview").catch(() => null);
+		const d = await frappe.xcall("paris_erp.branch_desk.overview", {}, "GET").catch(() => null);
 		if (!d) {
 			$body.html(`<div class="text-muted" style="padding:20px">${esc("الشاشة دي لمدير الفرع بس.")}</div>`);
 			return;

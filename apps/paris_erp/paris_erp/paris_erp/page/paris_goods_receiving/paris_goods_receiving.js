@@ -10,7 +10,7 @@ frappe.pages["paris-goods-receiving"].on_page_load = function (wrapper) {
 	page.add_inner_button("تحديث", () => load());
 
 	async function load() {
-		const d = await frappe.xcall("paris_erp.goods_receiving.pending").catch(() => null);
+		const d = await frappe.xcall("paris_erp.goods_receiving.pending", {}, "GET").catch(() => null);
 		if (!d) {
 			$body.get(0).innerHTML = `<div class="text-muted" style="padding:20px">${esc("الشاشة دي لأمين مخزن الفرع أو مديره بس.")}</div>`;
 			return;
