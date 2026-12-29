@@ -48,3 +48,18 @@ def test_owner_is_offered_his_own_drawer_only():
     assert '"paris_erp.owner_till.my_drawers"' in POS and '"paris_erp.owner_till.make_drawer"' in POS
     i = POS.index("async function chooseProfile()")
     assert "const own = await ownerDrawer();" in POS[i:i + 120]
+
+
+def test_the_profile_stays_reachable_when_frappes_phone_bar_is_hidden():
+    """owner-lab run 52535349440 (D-072 not needed: a new check): with one bar on the phone (Frappe's own tab bar hidden under ours, trial
+    remark of 26 Dec), Frappe's Profile tab (/desk/profile, the desk's sign-out and the person's own page) went out of reach. Our dock
+    carries it then, on the phone only."""
+    nav = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+    b = nav[nav.index("function build()"):nav.index("function active(")]
+    assert 'profileLink("pn-tab pn-me")' in b
+    f = nav[nav.index("function profileLink("):nav.index("function build()")]
+    assert '"/desk/profile"' in f and 'data-pn", "me"' in f
+    assert "#paris-nav .pn-tab.pn-me{display:none" in nav
+    phone = nav[nav.index("body.pn-bar-on frappe-mobile-nav{display:none !important}") - 40:]
+    assert "body.pn-bar-on #paris-nav .pn-tab.pn-me{display:flex" in phone[:600]
+    assert "me:" in nav[nav.index("var ICONS"):nav.index("var ICONS") + 3000]

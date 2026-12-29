@@ -675,13 +675,15 @@ MENU_DEEP_MARK = "/tmp/paris_menu_deep_done"
 # MENU (24 Dec): who has the fixed bar, and doors each person may NOT open, which must not be shown to him (the server refuses them too)
 MENU_EXPECT = {
     "owner": {"bar": True, "not_shown": ["/desk/paris-permissions"], "limit": 90, "profile": True},
-    "manager_br1": {"bar": True, "not_shown": ["/paris-cashflow", "/paris-obligations", "/desk/paris-morning-summary", "/desk/paris-daily-report",
-                                               "/desk/paris-branch-rank", "/desk/query-report/Profit%20and%20Loss%20Statement"], "limit": 60,
+    # D-072 (29 Dec, owner-lab run 52535349440): D-143 opened the daily report and the branch ranking to the branch manager (his branch only,
+    # refused by the server for any other: d143_runtime_attacks.py) and month close to the accountant, so those doors are his now
+    "manager_br1": {"bar": True, "not_shown": ["/paris-cashflow", "/paris-obligations", "/desk/paris-morning-summary", "/desk/paris-campaigns",
+                                               "/desk/query-report/Profit%20and%20Loss%20Statement"], "limit": 60,
                     "pages": ["/desk/paris-pos"]},
     "cashier_br1": {"bar": False, "not_shown": ["/paris-menu", "/ask", "/paris-cashflow", "/desk/paris-approvals", "/desk/paris-daily-report",
                                                 "/desk/paris-cash-handover", "/desk/query-report/General%20Ledger"],
                     "pages": ["/desk/paris-pos"], "pos_dock": True},
-    "accountant": {"bar": True, "not_shown": ["/desk/paris-pos", "/paris-cashflow", "/paris-obligations", "/desk/paris-month-close"], "limit": 60},
+    "accountant": {"bar": True, "not_shown": ["/desk/paris-pos", "/paris-cashflow", "/paris-obligations", "/desk/paris-campaigns"], "limit": 60},
     "stock": {"not_shown": ["/desk/paris-pos", "/desk/sales-invoice", "/paris-cashflow", "/desk/paris-cash-handover"], "limit": 60, "profile": True},
 }
 

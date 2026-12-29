@@ -164,8 +164,9 @@ def _run():
     frappe.db.commit()
     # review: the branch has a salesperson, so a cashier's sale needs one and the owner's does not
     parent_sp = frappe.get_all("Sales Person", filters={"is_group": 1}, pluck="name", limit=1)
-    SP = frappe.get_doc({"doctype": "Sales Person", "sales_person_name": f"TEST OWS SP {TAG}", "is_group": 0, "enabled": 1, "paris_branch": WA,
-                         "parent_sales_person": parent_sp[0] if parent_sp else None}).insert(ignore_permissions=True).name
+    # D-072 (29 Dec, run 52534463500): made by the owner; Administrator is refused the sales team once an owner is designated (D-036)
+    SP = as_user(OWNER, lambda: frappe.get_doc({"doctype": "Sales Person", "sales_person_name": f"TEST OWS SP {TAG}", "is_group": 0, "enabled": 1,
+                                                "paris_branch": WA, "parent_sales_person": parent_sp[0] if parent_sp else None}).insert(ignore_permissions=True).name)
     WB = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"OWS WB {TAG}", "company": COMPANY}).insert(ignore_permissions=True).name
     def make_profile_b():
         p = frappe.copy_doc(frappe.get_doc("POS Profile", PA))
