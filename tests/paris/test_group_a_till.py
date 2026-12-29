@@ -1,0 +1,50 @@
+"""Group A, the till and the bar (static checks of the shipped files; the server parts have runtime scripts):
+- D-145 (1): the till offers the cashier's OWN shift from an earlier day a «close it» button instead of a disabled open form;
+- trial remarks of 26 Dec (his phone): no server English text on the screen for anyone; a NOT_A_CASHIER refusal carries its own
+  «sign out and enter as the cashier» button; a dialog with a way home leaves the PARIS bar visible; where the PARIS bar shows, Frappe's own phone
+  tab bar is hidden (one bar, not two) and the dock goes back to the bottom;
+- D-148: the till asks the server for the owner's own drawers and never offers him a cashier's.
+NOT TESTED here: how the screens look in a real browser (pos_ui_e2e / pages_phone_e2e)."""
+import pathlib
+
+APP = pathlib.Path(__file__).resolve().parents[2] / "apps/paris_erp/paris_erp"
+POS = (APP / "paris_erp/page/paris_pos/paris_pos.js").read_text(encoding="utf-8")
+CSS = (APP / "paris_erp/page/paris_pos/paris_pos.css").read_text(encoding="utf-8")
+NAV = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
+
+
+def test_old_own_shift_gets_a_close_button():
+    assert "SHIFT_OLD_MINE" in POS and 'id="pp-close-old-btn"' in POS
+    assert "sh.user === S.user && oldDay < todayStr()" in POS
+    i = POS.index('"#pp-close-old-btn"')
+    assert "openClose()" in POS[i:i + 300]
+
+
+def test_no_server_english_text_on_the_screen():
+    assert "<small>${esc(code)}" not in POS                 # the server's detail is no longer drawn
+    assert POS.count('console.warn("PARIS", code') == 2      # it goes to the console (showMsg and boxError)
+
+
+def test_not_a_cashier_refusal_gives_a_way_out():
+    assert 'code === "NOT_A_CASHIER"' in POS and "pp-signout" in POS and "اخرج وادخل بحساب الكاشير" in POS
+    assert '"/api/method/logout"' in POS and 'location.href = "/login"' in POS
+
+
+def test_dialog_with_a_way_home_keeps_the_bar():
+    assert '(opts && opts.leave ? " pp-keepbar" : "")' in POS
+    assert ".pp-modal.pp-keepbar { bottom: var(--pn-dock, 0px); }" in CSS
+
+
+def test_one_bar_on_the_phone():
+    assert 'document.body.classList.toggle("pn-bar-on", on && hasBar);' in NAV
+    assert "body.pn-bar-on frappe-mobile-nav{display:none !important}" in NAV
+    i = NAV.index("body.pn-bar-on.has-mobile-nav #paris-nav.pn-desk .pn-dock{bottom:0;padding-bottom:env(safe-area-inset-bottom)}")
+    j = NAV.index("body.has-mobile-nav:not(.paris-simple) #paris-nav.pn-desk .pn-dock{padding-bottom:0}")
+    k = NAV.index("body.has-mobile-nav:not(.paris-simple) #paris-nav.pn-desk .pn-dock{bottom:var(--desk-mobile-nav-height,57px)}")
+    assert i > j and i > k                                    # same specificity: the override comes later
+
+
+def test_owner_is_offered_his_own_drawer_only():
+    assert '"paris_erp.owner_till.my_drawers"' in POS and '"paris_erp.owner_till.make_drawer"' in POS
+    i = POS.index("async function chooseProfile()")
+    assert "const own = await ownerDrawer();" in POS[i:i + 120]
