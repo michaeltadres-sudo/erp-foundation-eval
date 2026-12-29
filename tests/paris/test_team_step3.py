@@ -41,10 +41,11 @@ def test_weekly_checks_run_on_saturday_or_when_he_asks():
 
 def test_ri1_leaves_to_each_built_check_its_own_rule():
     t = L()
-    assert t.COVERED_BY == {"many_cancels": "RI3", "cash_diff_repeat": "FI1", "high_discount": "SA2"}
+    # review 1 #4: many cancellations stay RI1's (RI3 reads returns only; a group made only of returns is left to RI3 in ri1 itself)
+    assert t.COVERED_BY == {"cash_diff_repeat": "FI1", "high_discount": "SA2"}
     rules = ["dup_invoice", "high_discount", "many_cancels", "return_no_original", "below_cost", "price_edited", "cash_diff_repeat"]
-    assert t.ri1_rules(rules, {"RI3", "RI1"}) == ["dup_invoice", "high_discount", "return_no_original", "below_cost", "price_edited", "cash_diff_repeat"]
-    assert t.ri1_rules(rules, {"RI3", "FI1", "SA2"}) == ["dup_invoice", "return_no_original", "below_cost", "price_edited"]
+    assert t.ri1_rules(rules, {"RI3", "RI1"}) == rules
+    assert t.ri1_rules(rules, {"RI3", "FI1", "SA2"}) == ["dup_invoice", "many_cancels", "return_no_original", "below_cost", "price_edited"]
     assert t.ri1_severity("price_edited") == "High" and t.ri1_severity("after_close") == "High" and t.ri1_severity("dup_invoice") == "Medium"
 
 
@@ -62,3 +63,35 @@ def test_the_checks_read_their_screens_sources():
     assert '"RI1": "PARIS Anomaly"' in CH and '"ST3": "PARIS Transfer Suggestion"' in CH
     assert '"PARIS Anomaly"' in PY[PY.index("EVIDENCE_DOCTYPES = ("):].split(")")[0]
     assert '"PARIS Transfer Suggestion"' in PY[PY.index("EVIDENCE_DOCTYPES = ("):].split(")")[0]
+
+
+def test_review_1_fixes():
+    t = L()
+    # 3: a return with no original invoice at all is High, one from another branch Medium
+    assert t.ri1_severity("return_no_original", ["Return of an invoice of another branch."]) == "Medium"
+    assert t.ri1_severity("return_no_original", ["Return of an invoice of another branch.", "Return without an original invoice."]) == "High"
+    assert t.ri1_severity("price_edited", []) == "High" and t.ri1_severity("dup_invoice", ["x"]) == "Medium"
+    # 1, 2: the backup's own record decides (PARIS backup on), the files only when it is off; failures counted after the last good one
+    import datetime as D
+    now = D.datetime(2026, 12, 29, 12, 0)
+    ok = now - D.timedelta(hours=5)
+    assert t.backup_cards(True, ok, now, 0, None) == []
+    assert [c[0] for c in t.backup_cards(True, now - D.timedelta(hours=30), now, 0, None)] == ["backup_age"]
+    assert t.backup_cards(True, None, now, 0, None)[0][1] == "مفيش نسخة احتياطية سليمة خالص"
+    assert [c[0] for c in t.backup_cards(True, ok, now, 2, None)] == ["backup_failed"]
+    assert "بعد آخر نسخة سليمة" in t.backup_cards(True, ok, now, 2, None)[0][1]
+    assert "بعد آخر نسخة سليمة" not in t.backup_cards(True, None, now, 2, None)[1][1]
+    assert t.backup_cards(False, None, now, 0, {"ok": True, "age_h": 3}) == []
+    assert [c[0] for c in t.backup_cards(False, None, now, 0, {"ok": False, "age_h": None})] == ["backup_age"]
+    ri5 = _fn(CH, "ri5")
+    assert "order by `finished_at` desc" in ri5 and "BL.is_late" not in ri5 and "t.backup_cards" not in ri5 and "L.backup_cards(" in ri5
+    assert "`finished_at` > %s" in ri5 and "started_on" in ri5
+    # 4: a many-cancellations group made only of returns is RI3's
+    ri1 = _fn(CH, "ri1")
+    assert '"many_cancels"' in ri1 and "is_return" in ri1 and "docstatus" in ri1
+    assert "one problem, one card" in ri1                                       # 5: said where it is deferred
+    # 6: ST3 runs on the transfer screen's own day
+    assert t.due("ST3", 2, "morning", weekly_day=2) and not t.due("ST3", 5, "morning", weekly_day=2)
+    assert "trs_run_weekday" in _fn(PY, "run_round")
+    # 7: the day is the day the case was found
+    assert "اتلقت يوم" in ri1

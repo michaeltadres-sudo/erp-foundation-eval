@@ -204,11 +204,10 @@ def _body(OWNER, OW, T, TC):
                          "branch": WA, "actor": U["cashier"], "anomaly_key": f"TEST-TEAM-{TAG}", "evidence": "TEST", "documents": "[]", "figures": "{}"})
     an.name = f"TEST-TEAM-ANM-{TAG}"
     an.db_insert()
-    if frappe.db.exists("DocType", "PARIS Transfer Suggestion"):
-        ts = frappe.get_doc({"doctype": "PARIS Transfer Suggestion", "status": "Open", "item_code": I1, "from_branch": WA, "to_branch": WA, "qty": 1,
-                             "reason_code": "TEST", "run_id": f"TEST-{TAG}"})
-        ts.name = f"TEST-TEAM-TRS-{TAG}"
-        ts.db_insert()
+    ts = frappe.get_doc({"doctype": "PARIS Transfer Suggestion", "status": "Open", "item_code": I1, "from_branch": WA, "to_branch": WA, "qty": 1,
+                         "reason_code": "TEST", "run_id": f"TEST-{TAG}"})
+    ts.name = f"TEST-TEAM-TRS-{TAG}"
+    ts.db_insert()          # superseded again at the end of the script (review 1 #8: later transfer checks see no stray Open row)
     si = frappe.get_doc({"doctype": "PARIS Sync Issue", "issue_type": "Error", "status": "Open", "pos_profile": PA, "message": f"TEST TEAM {TAG}"})
     si.name = f"TEST-TEAM-SYNC-{TAG}"
     si.db_insert()
@@ -346,5 +345,10 @@ except Exception as _e:  # noqa: BLE001
     _out("script_completed", False, _err(_e))
 finally:
     frappe.set_user("Administrator")
+    try:
+        frappe.db.sql("update `tabPARIS Transfer Suggestion` set `status` = 'Superseded' where `run_id` like 'TEST-%%' and `status` = 'Open'")
+        frappe.db.commit()
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback()
 '''
 exec(compile(SRC, "paris_team_runtime", "exec"), {"__name__": "__paris_team__"})
