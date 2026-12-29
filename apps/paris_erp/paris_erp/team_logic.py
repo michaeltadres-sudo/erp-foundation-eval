@@ -1,0 +1,164 @@
+"""TEAM-1 «فريقك» (owner 23 Dec 2026; design paris-erp/management-team-design.md), the pure part: no Frappe.
+The managers, the owner's limits (28 Nov, choice 5), the card key, the life of a card, when to tell him again, the ranking of the top cards,
+and the team's state of the day («كله تمام» only when every check ran complete)."""
+import hashlib
+import re
+
+SEVERITIES = ("Low", "Medium", "High", "Critical")
+STATES = ("new", "seen", "mine", "snoozed", "dismissed", "wrong", "closed")
+OPEN_STATES = ("new", "seen", "mine", "snoozed")
+
+# the eleven managers; `checks` lists what is built (step 1: executive, stock, risk); learning = choice 6 «تحت التدريب»
+MANAGERS = (
+    {"id": "executive", "name_ar": "المدير التنفيذي", "checks": ("EX1", "EX2")},
+    {"id": "sales", "name_ar": "مدير المبيعات", "checks": ()},
+    {"id": "stock", "name_ar": "مدير المخزن", "checks": ("ST1", "ST4")},
+    {"id": "accounts", "name_ar": "مدير الحسابات", "checks": ()},
+    {"id": "purchasing", "name_ar": "مدير المشتريات", "checks": ()},
+    {"id": "production", "name_ar": "مدير الإنتاج", "checks": (), "waiting": "مستني نسخة المصنع"},
+    {"id": "staff", "name_ar": "مدير الموظفين", "checks": ()},
+    {"id": "customers", "name_ar": "مدير العملاء", "checks": (), "learning": True},
+    {"id": "marketing", "name_ar": "مدير التسويق", "checks": (), "learning": True},
+    {"id": "risk", "name_ar": "مدير المخاطر", "checks": ("RI3", "RI4")},
+    {"id": "growth", "name_ar": "مدير التوسع", "checks": (), "learning": True},
+)
+MANAGER_OF = {c: m["id"] for m in MANAGERS for c in m["checks"]}
+# checks whose card can never be dismissed, snoozed or called wrong, and that a person never closes by hand
+NO_DISMISS = {"ST1", "RI5"}
+CLOSES_ONLY_BY_ITSELF = {"ST1"}
+
+# the owner's limits approved in principle on 28 Nov (D1); he changes them later from the settings
+DRAWER_SHORT = ((500, "Critical"), (200, "High"), (20, "Medium"))
+DRAWER_OVER = 50
+RETURN_ONE = 1000
+DAY_RETURNS_COUNT, DAY_RETURNS_PCT = 5, 20
+APPROVAL_HOURS = ((72, "High"), (24, "Medium"))
+
+
+def _r(x):
+    return round(float(x or 0) + 1e-9, 2)
+
+
+def drawer_severity(diff):
+    """A drawer difference at closing: short (negative) 20 / 200 / 500, over 50."""
+    d = _r(diff)
+    if d < 0:
+        for lim, sev in DRAWER_SHORT:
+            if -d >= lim:
+                return sev
+        return None
+    return "Low" if d >= DRAWER_OVER else None
+
+
+def return_severity(amount):
+    return "High" if _r(amount) >= RETURN_ONE else None
+
+
+def day_returns_severity(returns, sales_count, returns_value, sales_value):
+    if int(returns or 0) >= DAY_RETURNS_COUNT:
+        return "Medium"
+    if float(sales_value or 0) > 0 and 100.0 * float(returns_value or 0) / float(sales_value) >= DAY_RETURNS_PCT:
+        return "Medium"
+    return None
+
+
+def approval_severity(age_hours):
+    for lim, sev in APPROVAL_HOURS:
+        if float(age_hours or 0) >= lim:
+            return sev
+    return None
+
+
+def card_key(check_id, company, branch, subject, period):
+    raw = "|".join(str(x or "") for x in (check_id, company, branch, subject, period))
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+def open_key(kind, key, closed):
+    """One-off facts keep their key for good (a closed fact never comes back); a standing problem frees it once closed (it may open again)."""
+    if kind == "O":
+        return key
+    return None if closed else key
+
+
+_CHANGES = {
+    "new": {"seen", "mine", "snoozed", "dismissed", "wrong", "closed"},
+    "seen": {"mine", "snoozed", "dismissed", "wrong", "closed"},
+    "mine": {"snoozed", "closed", "seen"},
+    "snoozed": {"seen", "mine", "closed"},
+    "dismissed": set(),
+    "wrong": set(),
+    "closed": set(),
+}
+
+
+def can_change(old, new, check_id):
+    if new not in _CHANGES.get(old, set()):
+        return False
+    if check_id in NO_DISMISS and new in ("snoozed", "dismissed", "wrong"):
+        return False
+    if check_id in CLOSES_ONLY_BY_ITSELF and new == "closed":
+        return False
+    return True
+
+
+def tell_again(sent_sev, sent_amount, sent_qty, new_sev, new_amount, new_qty):
+    """A card already told is told again only when it grew: a higher severity, or the amount up 25 % and 50 EGP, or the count up 25 % and 3
+    (compared with what was SENT, so slow growth is not lost)."""
+    if SEVERITIES.index(new_sev or "Low") > SEVERITIES.index(sent_sev or "Low"):
+        return True
+    if sent_amount is not None and new_amount is not None:
+        a, b = float(sent_amount), float(new_amount)
+        if b - a >= 50 and (a <= 0 or (b - a) / a >= 0.25):
+            return True
+    if sent_qty is not None and new_qty is not None:
+        a, b = float(sent_qty), float(new_qty)
+        if b - a >= 3 and (a <= 0 or (b - a) / a >= 0.25):
+            return True
+    return False
+
+
+def _rank_key(c):
+    sev = SEVERITIES.index(c.get("severity") or "Low")
+    return (0 if c.get("severity") == "Critical" else 1, 0 if c.get("check_id") == "ST1" else 1, -sev, -float(c.get("amount") or 0),
+            str(c.get("first_seen") or ""), str(c.get("name") or ""))
+
+
+def rank(cards, limit):
+    """The top cards: Critical, then stocktake differences, then severity, amount, age; at most 2 from one manager (Critical and ST1 excepted)."""
+    out, per = [], {}
+    for c in sorted(cards or [], key=_rank_key):
+        special = c.get("severity") == "Critical" or c.get("check_id") == "ST1"
+        m = c.get("manager")
+        if not special and per.get(m, 0) >= 2:
+            continue
+        if not special:
+            per[m] = per.get(m, 0) + 1
+        out.append(c)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def team_state(results, open_cards):
+    """needs_you: cards are open; all_fine: nothing open AND every check ran ok and complete; else could_not_check (never «كله تمام»)."""
+    if open_cards:
+        return "needs_you"
+    if results and all(r.get("outcome") == "ok" and r.get("complete") for r in results):
+        return "all_fine"
+    return "could_not_check"
+
+
+STATE_AR = {"needs_you": "محتاجينك", "all_fine": "كله تمام", "could_not_check": "في حاجة ما قدرناش نراجعها"}
+OUTCOME_AR = {"ok": "كله تمام", "cards": "عنده حاجة ليك", "incomplete": "بياناتي ناقصة", "failed": "ما قدرتش أراجع",
+              "not_installed": "الميزة مش موجودة", "off": "مقفول"}
+
+_TAGS = re.compile(r"<[^>]*>")
+_LINKS = re.compile(r"(https?://|www\.)\S*", re.I)
+
+
+def safe_name(text, limit=60):
+    """A name from the data (an item, a branch, a person) as plain text: no markup, no link, one line, short."""
+    s = _LINKS.sub("", _TAGS.sub("", str(text or "")))
+    s = " ".join(s.replace("<", " ").replace(">", " ").split())
+    return s[:limit]

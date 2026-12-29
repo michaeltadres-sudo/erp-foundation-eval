@@ -1,0 +1,156 @@
+"""TEAM-1 «فريقك» build step 1: the checks of the executive, stock and risk managers. One small function per check:
+check(ctx) -> {"outcome", "complete", "cards", "notes"}. Each reads the calculator or table that feeds the feature's own screen, so a card and
+its screen show the same fact; nothing here writes anything. ctx: as_of (datetime), today (date), companies, started_on (the switch-on time:
+one-off facts from before it are not raised)."""
+import frappe
+from frappe.utils import add_days, flt, get_datetime, getdate
+
+from paris_erp import branch as B
+from paris_erp import team_logic as L
+
+ROUTES = {"approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
+          "stock": "/app/query-report/Stock Balance", "returns": "/app/paris-daily-report", "sync": "/app/paris-sync-issue"}
+
+
+def _card(check_id, kind, company, branch, subject, period, severity, headline, steps, route, evidence=None, amount=None, quantity=None,
+          people=None, source_action=None, always_show=False):
+    return {"check_id": check_id, "manager": L.MANAGER_OF[check_id], "kind": kind, "company": company, "branch": branch or None,
+            "subject": subject, "period": period or "", "severity": severity, "headline": headline, "steps": steps, "route": ROUTES[route],
+            "evidence": evidence or [], "amount": None if amount is None else flt(amount, 2), "quantity": quantity,
+            "people": sorted({p for p in (people or []) if p}), "source_action": source_action, "always_show": bool(always_show)}
+
+
+def _done(cards, complete=True, notes=None):
+    return {"outcome": "cards" if cards else "ok", "complete": complete, "cards": cards, "notes": notes or []}
+
+
+def _branch_name(b):
+    return L.safe_name(b) if b else "كل الفروع"
+
+
+# ---------------------------------------------------------------- the executive manager
+SKIP_SOURCES = {"stocktake", "transfer", "purchase_order", "month_close"}       # their own managers raise them (design 2.4)
+
+
+def ex1(ctx):
+    """EX1: an approval waiting over 24 h (Medium) / 72 h (High), from the approvals inbox itself (approvals.collect, owner mode)."""
+    from paris_erp import approvals
+
+    items, states = approvals.collect(None, owner_mode=True)
+    complete = not any(s.get("state") == "error" for s in states)
+    cards = []
+    for it in items:
+        if it.get("source") in SKIP_SOURCES or not it.get("on"):
+            continue
+        sev = L.approval_severity(it.get("age_hours"))
+        if not sev:
+            continue
+        cards.append(_card("EX1", "S", None, it.get("branch"), f"{it.get('source')}|{it.get('name')}", "", sev,
+                           f"{L.safe_name(it.get('label'))}: مستني موافقتك من {L.safe_name(it.get('age_text'))}",
+                           ["افتح صندوق الموافقات ووافق أو ارفض"], "approvals", evidence=[{"doctype": it.get("source"), "name": it.get("name")}],
+                           amount=it.get("amount"), people=[it.get("by")], source_action="APR-VIEW"))
+    return _done(cards, complete, [s["key"] for s in states if s.get("state") == "error"])
+
+
+def ex2(ctx):
+    """EX2: a shift opened before today and still open (the same rows as the month close's open shifts)."""
+    rows = frappe.get_all("POS Opening Entry", filters={"docstatus": 1, "status": "Open", "company": ["in", ctx["companies"] or ["-"]],
+                                                        "period_start_date": ["<", f"{ctx['today']} 00:00:00"]},
+                          fields=["name", "company", "pos_profile", "user", "period_start_date"], limit_page_length=0)
+    cards = []
+    for r in rows:
+        br = B.branch_of_profile(r.pos_profile)
+        cards.append(_card("EX2", "S", r.company, br, r.name, "", "High",
+                           f"وردية مفتوحة من يوم {getdate(r.period_start_date)} في {_branch_name(br)}",
+                           ["خلي الكاشير يقفلها من شاشة الكاشير", "أو اقفلها إنت من شاشة الكاشير"], "shift",
+                           evidence=[{"doctype": "POS Opening Entry", "name": r.name}], people=[r.user]))
+    return _done(cards)
+
+
+# ---------------------------------------------------------------- the stock manager
+def st1(ctx):
+    """ST1: ANY stocktake difference, one piece or more, whatever the stocktake's status now (approved, rejected, recounted or cancelled by
+    someone else still reaches the owner, his rule of 11 Dec). Counted from the switch-on, so old stocktakes are not raised."""
+    since = ctx.get("started_on") or add_days(ctx["today"], -7)
+    rows = frappe.get_all("PARIS Stocktake", filters={"submitted_on": [">=", since], "diff_lines": [">", 0], "company": ["in", ctx["companies"] or ["-"]]},
+                          fields=["name", "company", "branch", "diff_lines", "tier", "submitted_by", "submitted_on"], limit_page_length=0)
+    cards = []
+    for r in rows:
+        cards.append(_card("ST1", "O", r.company, r.branch, r.name, "", "High" if r.tier == "Large" else "Medium",
+                           f"جرد {_branch_name(r.branch)} فيه فرق في {int(r.diff_lines)} صنف",
+                           ["راجع الجرد واعتمده أو ارفضه"], "stocktake", evidence=[{"doctype": "PARIS Stocktake", "name": r.name}],
+                           quantity=int(r.diff_lines), people=[r.submitted_by], source_action="STK-VIEW", always_show=True))
+    return _done(cards)
+
+
+def st4(ctx):
+    """ST4: negative stock today (the month close's own check), one card per warehouse."""
+    from paris_erp import month_close
+
+    groups = month_close.c_negative(ctx["companies"], ctx["today"], ctx["today"])
+    cards = []
+    for g in groups:
+        cards.append(_card("ST4", "S", g["company"], g["branch"], g["branch"], "", "High",
+                           f"{g['count']} صنف رصيده بالسالب في {_branch_name(g['branch'])}",
+                           ["راجع آخر استلام وآخر بيع للأصناف دي", "صحّح بجرد أو استلام ناقص"], "stock",
+                           evidence=[{"doctype": "Item", "name": n} for n in g["names"]], quantity=g["count"]))
+    return _done(cards)
+
+
+# ---------------------------------------------------------------- the risk manager
+def ri3(ctx):
+    """RI3: a single return of 1,000 or more (High), or a branch day with 5 returns or more, or returns 20 % or more of its sales (Medium).
+    The last 7 days; a day before the switch-on is not raised."""
+    start = max(getdate(add_days(ctx["today"], -7)), getdate(ctx.get("started_on") or "2000-01-01"))
+    rows = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "company": ["in", ctx["companies"] or ["-"]],
+                                                    "posting_date": ["between", [start, ctx["today"]]], "pos_profile": ["is", "set"]},
+                          fields=["name", "company", "pos_profile", "posting_date", "is_return", "grand_total", "owner"], limit_page_length=0)
+    cards, days = [], {}
+    for r in rows:
+        br = B.branch_of_profile(r.pos_profile)
+        d = days.setdefault((r.company, br, str(r.posting_date)), {"returns": 0, "rvalue": 0.0, "sales": 0, "svalue": 0.0, "people": set()})
+        if r.is_return:
+            d["returns"] += 1
+            d["rvalue"] += abs(flt(r.grand_total))
+            d["people"].add(r.owner)
+            if L.return_severity(abs(flt(r.grand_total))):
+                cards.append(_card("RI3", "O", r.company, br, r.name, "", "High",
+                                   f"مرتجع واحد بـ{abs(flt(r.grand_total)):,.0f} في {_branch_name(br)}",
+                                   ["افتح المرتجع وراجع الفاتورة الأصلية", "ده يتراجع، مش اتهام"], "returns",
+                                   evidence=[{"doctype": "Sales Invoice", "name": r.name}], amount=abs(flt(r.grand_total)), people=[r.owner]))
+        else:
+            d["sales"] += 1
+            d["svalue"] += flt(r.grand_total)
+    for (co, br, day), d in sorted(days.items()):
+        if L.day_returns_severity(d["returns"], d["sales"], d["rvalue"], d["svalue"]):
+            cards.append(_card("RI3", "O", co, br, "day", day, "Medium",
+                               f"{d['returns']} مرتجع يوم {day} في {_branch_name(br)} بـ{d['rvalue']:,.0f}",
+                               ["راجع مرتجعات اليوم ده في التقرير اليومي"], "returns", amount=d["rvalue"], quantity=d["returns"],
+                               people=sorted(d["people"])))
+    return _done(cards)
+
+
+def ri4(ctx):
+    """RI4: an open sync issue of a till (seen once the device reconnects), one card per till."""
+    rows = frappe.get_all("PARIS Sync Issue", filters={"status": "Open"}, fields=["name", "pos_profile", "issue_type"], limit_page_length=0)
+    per = {}
+    for r in rows:
+        per.setdefault(r.pos_profile or "", []).append(r.name)
+    cards = []
+    for prof, names in sorted(per.items()):
+        br = B.branch_of_profile(prof) if prof else None
+        co = frappe.db.get_value("POS Profile", prof, "company") if prof else None
+        if co and ctx["companies"] and co not in ctx["companies"]:
+            continue
+        cards.append(_card("RI4", "S", co, br, prof or "-", "", "High", f"{len(names)} مشكلة في رفع مبيعات {L.safe_name(prof) or 'كاشير'}",
+                           ["افتح مشاكل الرفع وحلّها مع الكاشير"], "sync", evidence=[{"doctype": "PARIS Sync Issue", "name": n} for n in names[:10]],
+                           quantity=len(names)))
+    return _done(cards)
+
+
+CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST4": st4, "RI3": ri3, "RI4": ri4}
+NEEDS = {"EX1": "paris_erp.approvals", "ST1": "PARIS Stocktake", "RI4": "PARIS Sync Issue", "ST4": "paris_erp.month_close"}
+
+
+def as_of_dt(ctx):
+    return get_datetime(ctx["as_of"])

@@ -48,7 +48,7 @@ def _require(action, what, reference=None):
     return PR.require(action, ACTIONS[action], what, reference=reference, code="PERMISSION")
 REASON_FIELD = "paris_credit_limit_reason"
 NUMERIC_SETTINGS = ("overdue_default_credit_days", "overdue_alert_every_days", "overdue_block_credit_sales", "overdue_block_threshold")
-TEXT_SETTINGS = ("overdue_alert_schedule",)
+TEXT_SETTINGS = ("overdue_alert_schedule", "team_round_time")       # TEAM-1: the team's morning time, compared as text too
 
 def _skip():
     return bool(frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch or frappe.flags.in_uninstall)

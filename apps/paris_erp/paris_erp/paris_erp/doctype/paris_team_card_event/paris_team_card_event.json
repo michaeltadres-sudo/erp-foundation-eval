@@ -1,0 +1,97 @@
+{
+ "actions": [],
+ "creation": "2026-12-29 20:00:00.000000",
+ "modified": "2026-12-29 20:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "card",
+  "event",
+  "old_state",
+  "new_state",
+  "by_user",
+  "on",
+  "old_amount",
+  "new_amount",
+  "note"
+ ],
+ "fields": [
+  {
+   "fieldname": "card",
+   "fieldtype": "Link",
+   "label": "الكارت",
+   "options": "PARIS Team Card",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "event",
+   "fieldtype": "Data",
+   "label": "الحدث",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "old_state",
+   "fieldtype": "Data",
+   "label": "من",
+   "read_only": 1
+  },
+  {
+   "fieldname": "new_state",
+   "fieldtype": "Data",
+   "label": "إلى",
+   "read_only": 1
+  },
+  {
+   "fieldname": "by_user",
+   "fieldtype": "Data",
+   "label": "مين",
+   "read_only": 1
+  },
+  {
+   "fieldname": "on",
+   "fieldtype": "Datetime",
+   "label": "إمتى",
+   "read_only": 1
+  },
+  {
+   "fieldname": "old_amount",
+   "fieldtype": "Currency",
+   "label": "المبلغ قبل",
+   "read_only": 1
+  },
+  {
+   "fieldname": "new_amount",
+   "fieldtype": "Currency",
+   "label": "المبلغ بعد",
+   "read_only": 1
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Small Text",
+   "label": "ملاحظة",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "module": "PARIS ERP",
+ "name": "PARIS Team Card Event",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "description": "TEAM-1: the history of a card (append only).",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

@@ -1,0 +1,120 @@
+{
+ "actions": [],
+ "creation": "2026-12-29 20:00:00.000000",
+ "modified": "2026-12-29 20:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "round",
+  "day",
+  "manager",
+  "check_id",
+  "started",
+  "ended",
+  "outcome",
+  "cards",
+  "complete",
+  "as_of",
+  "error_class",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "round",
+   "fieldtype": "Data",
+   "label": "الجولة",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "day",
+   "fieldtype": "Date",
+   "label": "اليوم",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "manager",
+   "fieldtype": "Data",
+   "label": "المدير",
+   "read_only": 1
+  },
+  {
+   "fieldname": "check_id",
+   "fieldtype": "Data",
+   "label": "الفحص",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "started",
+   "fieldtype": "Datetime",
+   "label": "بدأ",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ended",
+   "fieldtype": "Datetime",
+   "label": "خلص",
+   "read_only": 1
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Select",
+   "label": "النتيجة",
+   "options": "ok\ncards\nincomplete\nfailed\nnot_installed",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "cards",
+   "fieldtype": "Int",
+   "label": "الكروت",
+   "read_only": 1
+  },
+  {
+   "fieldname": "complete",
+   "fieldtype": "Check",
+   "label": "كامل",
+   "read_only": 1
+  },
+  {
+   "fieldname": "as_of",
+   "fieldtype": "Datetime",
+   "label": "وقت الحساب",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error_class",
+   "fieldtype": "Data",
+   "label": "نوع الخطأ",
+   "read_only": 1
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "ملاحظات",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "module": "PARIS ERP",
+ "name": "PARIS Team Run",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "description": "TEAM-1: one check of one round (no figure, never an error text).",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

@@ -1046,3 +1046,15 @@ for _ev, _fn in (("before_insert", "guard_opening"), ("before_submit", "guard_op
 app_include_js.append("/paris-nav.js")                  # served by paris_erp.menu.NavScriptPage (no /assets build needed)
 page_renderer.append("paris_erp.menu.MenuPage")
 page_renderer.append("paris_erp.menu.NavScriptPage")
+
+# TEAM-1 «فريقك» (owner 23 Dec 2026; paris_erp.team): the cards, their history and runs are written by the team only and are the owner's alone to
+# read ("PARIS Team Card", "PARIS Team Card Event", "PARIS Team Run"; Administrator refused at every route once an owner is designated, D-036);
+# the master switch is off by default, the */15 job then does nothing; the morning round runs at the owner's time (10:00).
+for _team_dt in ("PARIS Team Card", "PARIS Team Card Event", "PARIS Team Run"):
+    permission_query_conditions[_team_dt] = "paris_erp.team.team_query"
+    has_permission[_team_dt] = "paris_erp.team.team_permission"
+before_request.append("paris_erp.team.before_request")
+auth_hooks.append("paris_erp.team.after_auth")
+scheduler_events["cron"].setdefault("*/15 * * * *", []).append("paris_erp.team.scheduled")
+_cur = doc_events.setdefault("PARIS Settings", {}).get("validate")
+doc_events["PARIS Settings"]["validate"] = ([_cur] if isinstance(_cur, str) else list(_cur or [])) + ["paris_erp.team.validate_settings"]

@@ -22,7 +22,7 @@ LABELS = {
     "PARIS Commission Rule": "قواعد العمولة", "PARIS Customer Statement": "كشوف حساب الزباين", "PARIS Damaged Loss Account": "حساب خسارة التالف",
     "PARIS Damaged Lot": "التالف", "PARIS Damaged Warehouse": "مخازن التالف", "PARIS Deposit": "العربون والحجز",
     "PARIS Discount Approval": "موافقات الخصم", "PARIS Discount Cap": "حدود الخصم", "PARIS Discount Reason": "أسباب الخصم",
-    "PARIS Employee Advance": "سلف الموظفين", "PARIS Expense Category": "أنواع المصروفات", "PARIS Expense Budget": "ميزانية مصروفات الفروع", "PARIS Promotion": "عروض الكاشير", "PARIS Pay Rate": "مرتبات الموظفين", "PARIS Pay Adjustment": "المكافآت والخصومات", "PARIS Gift Card": "كروت الهدايا",
+    "PARIS Employee Advance": "سلف الموظفين", "PARIS Expense Category": "أنواع المصروفات", "PARIS Expense Budget": "ميزانية مصروفات الفروع", "PARIS Promotion": "عروض الكاشير", "PARIS Pay Rate": "مرتبات الموظفين", "PARIS Pay Adjustment": "المكافآت والخصومات", "PARIS Team Card": "كروت فريقك", "PARIS Team Card Event": "تاريخ كروت فريقك", "PARIS Team Run": "مراجعات فريقك", "PARIS Gift Card": "كروت الهدايا",
     "PARIS Obligation": "الالتزامات", "PARIS Online Order": "طلبات الأونلاين", "PARIS Overdue Alert": "تنبيهات الآجل المتأخر",
     "PARIS Permission Rule": "الصلاحيات", "PARIS Price Change": "تغييرات الأسعار", "PARIS Reconciliation": "مطابقة الحسابات",
     "PARIS Return Approval": "موافقات المرتجع", "PARIS Sales Target": "أهداف البيع", "PARIS Season": "المواسم", "PARIS Season Pack": "ملف الموسم",

@@ -176,7 +176,11 @@
   "receipt_logo",
   "receipt_width",
   "expense_no_receipt_below",
-  "commission_held_percent"
+  "commission_held_percent",
+  "team_section",
+  "team_enabled",
+  "team_round_time",
+  "team_started_on"
  ],
  "fields": [
   {
@@ -1429,6 +1433,33 @@
    "default": "15",
    "permlevel": 1,
    "description": "D-146: the share of the commission held back until the season ends (his rule: 15 % now). Owner only, with a new reason, logged before and after."
+  },
+  {
+   "fieldname": "team_section",
+   "fieldtype": "Section Break",
+   "label": "فريقك (المديرين)"
+  },
+  {
+   "fieldname": "team_enabled",
+   "fieldtype": "Check",
+   "label": "تشغيل فريقك",
+   "default": "0",
+   "permlevel": 1,
+   "description": "مقفول من الأول: البرنامج شغال زي النهارده."
+  },
+  {
+   "fieldname": "team_round_time",
+   "fieldtype": "Data",
+   "label": "معاد مراجعة الصبح (ساعة:دقيقة)",
+   "default": "10:00",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "team_started_on",
+   "fieldtype": "Datetime",
+   "label": "فريقك اشتغل من",
+   "read_only": 1,
+   "permlevel": 1
   }
  ],
  "hide_toolbar": 0,
