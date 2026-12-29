@@ -42,7 +42,8 @@ def test_owner_only_at_every_route():
         assert f'"{dt}"' in HOOKS[HOOKS.index("# TEAM-1"):]
     t = HOOKS[HOOKS.index("# TEAM-1"):]
     assert "paris_erp.team.team_permission" in t and "paris_erp.team.team_query" in t
-    assert 'before_request.append("paris_erp.team.before_request")' in t and 'auth_hooks.append("paris_erp.team.after_auth")' in t
+    # D-072: the guard is inserted before the simple screens' check (which stays last, f36), not appended
+    assert '"paris_erp.team.before_request")' in t and 'auth_hooks.append("paris_erp.team.after_auth")' in t
     assert '"*/15 * * * *"' in t and "paris_erp.team.scheduled" in t
     rr = _fn(PY, "refuse_request")
     assert "blind.owner_only_figures(user)" in rr and "COMPANY_FIGURES" in rr and '"paris_erp.team."' in rr
