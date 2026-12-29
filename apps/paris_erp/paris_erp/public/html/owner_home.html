@@ -176,7 +176,7 @@ a.open{display:block;text-align:center;margin-top:10px;padding:10px;border:2px s
     } else {
       c.appendChild(el("div", "sub up", "مفيش حاجة مستنياك"));
     }
-    if (!t.on) { c.appendChild(el("div", "sub muted", "الفريق مقفول: مفيش رسايل بتتبعت")); }
+    if (!t.error && !t.on) { c.appendChild(el("div", "sub muted", "الفريق مقفول: مفيش رسايل بتتبعت")); }
     var l = el("a", "open", "افتح فريقك");
     l.href = open.u;
     c.appendChild(l);

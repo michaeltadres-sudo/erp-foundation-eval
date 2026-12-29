@@ -53,6 +53,9 @@ frappe.pages["paris-team"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: "فريقك", single_column: true });
 	const $body = $('<div dir="rtl" class="pt-root" style="text-align:right;max-width:640px;margin:auto"></div>').appendTo(page.main);
 	$(`<style>
+.pt-root{overflow-wrap:anywhere}
+.pt-root .btn{white-space:normal;max-width:100%}
+.pt-root .pt-mgr>span{min-width:0}
 .pt-root .pt-card{border:1px solid var(--border-color);border-radius:10px;padding:12px;margin-bottom:12px;background:var(--card-bg)}
 .pt-root .pt-head{font-size:20px;font-weight:600;margin:6px 0 12px}
 .pt-root .pt-urgent{color:var(--red-600)}
@@ -66,6 +69,10 @@ frappe.pages["paris-team"].on_page_load = function (wrapper) {
 </style>`).appendTo($body);
 	const $main = $("<div></div>").appendTo($body);
 	const busy = new Set();
+	const MIN_REASON = 5;
+	let running = false;
+	// Frappe answers a timeout or a deadlock with its own message and never ends the call: give up after 60 s so the card is free again
+	const withTimeout = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 60000))]);
 	let data = null, lastGood = "", branch = "", manager = "";
 
 	page.set_primary_action("راجع دلوقتي", () => runNow());
@@ -128,7 +135,13 @@ ${closed ? `<div class="pt-card"><div class="pt-title">اللي اتحل</div>${
 		const b = BUTTONS.find((x) => x.action === this.dataset.act);
 		if (!c || !b) return;
 		if (b.reason) {
-			frappe.prompt([{ fieldname: "reason", fieldtype: "Small Text", label: "ليه؟ (كلمتين)", reqd: 1 }], (v) => answer(c, b.action, { reason: v.reason }), b.label, "تمام");
+			frappe.prompt([{ fieldname: "reason", fieldtype: "Small Text", label: "ليه؟ (كلمتين)", reqd: 1 }], (v) => {
+				if (String(v.reason || "").trim().length < MIN_REASON) {
+					frappe.msgprint("اكتب السبب في كلمتين على الأقل");
+					return;
+				}
+				answer(c, b.action, { reason: v.reason });
+			}, b.label, "تمام");
 		} else if (b.days) {
 			frappe.prompt([{ fieldname: "days", fieldtype: "Select", label: "أجّله قد إيه؟", options: "1\n3\n7", default: "1", reqd: 1 }],
 				(v) => answer(c, b.action, { days: v.days }), b.label, "تمام");
@@ -142,7 +155,7 @@ ${closed ? `<div class="pt-card"><div class="pt-title">اللي اتحل</div>${
 		busy.add(card.name);
 		$main.find(`[data-name="${CSS.escape(card.name)}"] button`).prop("disabled", true);
 		try {
-			const r = await frappe.xcall("paris_erp.team.act", Object.assign({ card: card.name, action: action, expected_state: card.state }, extra), "POST");
+			const r = await withTimeout(frappe.xcall("paris_erp.team.act", Object.assign({ card: card.name, action: action, expected_state: card.state }, extra), "POST"));
 			if (r.changed === false) frappe.show_alert({ message: "الكارت ده اتغيّر من مكان تاني، ودي حالته دلوقتي", indicator: "orange" });
 			await load();
 		} catch (e) {
@@ -153,18 +166,22 @@ ${closed ? `<div class="pt-card"><div class="pt-title">اللي اتحل</div>${
 	}
 
 	async function runNow() {
+		if (running) return;
+		running = true;
 		try {
-			await frappe.xcall("paris_erp.team.run_now", {}, "POST");
+			await withTimeout(frappe.xcall("paris_erp.team.run_now", {}, "POST"));
 			await load();
 		} catch (e) {
 			/* the server's own message is shown (TOO_SOON: ten minutes) */
+		} finally {
+			running = false;
 		}
 	}
 
 	async function load() {
 		if (!data) $main.html(`<div class="pt-muted">${esc("جاري التحميل...")}</div>`);
 		try {
-			data = await frappe.xcall("paris_erp.team.overview", {}, "GET", { silent: true });
+			data = await withTimeout(frappe.xcall("paris_erp.team.overview", {}, "GET", { silent: true }));
 			lastGood = String(data.as_of || "").slice(11, 16);
 			render();
 		} catch (e) {
