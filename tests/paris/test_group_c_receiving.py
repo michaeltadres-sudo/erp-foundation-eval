@@ -85,3 +85,14 @@ def test_review_fixes_staff_hear_no_price_alert_and_no_raw_error():
     c = GR[GR.index("def count("):]
     ins = c[c.index("doc.insert()") - 400:c.index("doc.insert()") + 900]
     assert "RECEIPT_NOT_MADE" in ins and "log_error" in ins and "message_log = []" in ins and "br is not None" in ins
+
+
+def test_the_mapping_reads_the_supplier_without_the_callers_rights():
+    # CI run 52569676256 (12 goods_receiving FAIL lines): ERPNext's set_missing_values reads the supplier with the caller's rights unless the
+    # receipt carries ignore_permissions; a branch keeper never reads suppliers
+    import pathlib
+    s = (pathlib.Path(__file__).resolve().parents[2] / "apps/paris_erp/paris_erp/goods_receiving.py").read_text(encoding="utf-8")
+    m = s[s.index("def _missing("):]
+    m = m[:m.index("\n\n\n")] if "\n\n\n" in m else m
+    assert m.index("target.flags.ignore_permissions = True") < m.index("set_missing_values(source, target)")
+    assert "}, None, _missing, ignore_permissions=True)" in s
