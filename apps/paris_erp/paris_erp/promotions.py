@@ -1,16 +1,21 @@
 """D-146 (owner, 26 Dec 2026, «حطهم»): AUTOMATIC PROMOTIONS AT THE TILL («عروض الكاشير», PARIS Promotion). The pure rules: promotion_logic.
 
-- apply(profile, prices, day): the till's server prices of the profile's branch on that day with the promotions in them (the biggest one per
-  item, never added together) -> (prices, {item_code: {"promotion", "regular_price"}}). An item whose promotion price would be under its price
-  floor (discounts.floors: the owner's floor, never sent to a client) keeps its regular price. api/pos.py prices every sale, the bootstrap,
-  the scan and the search with it, online today and at the offline day for a sale made offline.
+- apply(profile, prices, day, as_of): the till's server prices of the profile's branch on that day with the promotions in them (the biggest one
+  per item, never added together) -> (prices, {item_code: {"promotion", "regular_price"}}, touched). The items a promotion lowers are fixed
+  when the owner saves it before it starts (eligible, per branch; review 29 Dec, finding 4): an item then under its price floor (discounts:
+  the owner's floor, never sent to a client) keeps its regular price all along, so the till and the sale always agree. as_of: an offline sale
+  gets only a promotion that existed when it was made (finding 3). touched: the items of a promotion on that day or ended the day before (a
+  till still showing yesterday's price on one of them is told to read its prices again). api/pos.py prices every sale, the bootstrap, the scan,
+  the search and the review draft with it.
 - changed_codes(profile, since): the items whose promotion price may have changed since a bootstrap (a promotion changed, started or ended).
 - validate / on_update / on_trash: owner only (OWNER_ONLY), a new reason each time (reason.check), the owner's own session; a started promotion is
   locked (PROMO_LOCKED) and never deleted (PROMO_STARTED), it ends by its last day, never before today (PROMO_PAST); logged before / after.
 Why locked: an offline sale is charged the promotion of its own day; a promotion changed under it would charge it differently."""
+import json
+
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, cstr, flt, getdate
+from frappe.utils import add_days, cstr, flt, get_datetime, getdate
 
 from paris_erp import clock
 from paris_erp import promotion_logic as L
@@ -68,29 +73,57 @@ def validate(doc, method=None):
         _refuse("LIMIT_REASON_REQUIRED", _("A change of a promotion is logged; write a new reason."))
     RQ.check(reason, 10, _("Promotion at the till"), DT, doc.name)
     doc.set_by = frappe.session.user
-    doc.under_floor_note = _under_floor_note(doc)
+    if before is None or not L.started(_as_dict(before), clock.today()):
+        eligible, under = _eligible(doc)                 # fixed now, before it starts (finding 4); a started one keeps its list
+        doc.eligible = json.dumps(eligible, sort_keys=True)
+        doc.under_floor_note = _("{0} item(s) are under their price floor and keep their regular price.").format(under) if under else None
+        if under:
+            frappe.msgprint(doc.under_floor_note, alert=True)      # to the owner only (only he saves a promotion)
     doc.flags.paris_promotion_change = {"before": _as_dict(before) if before else None, "reason": reason}
 
 
-def _under_floor_note(doc):
-    """For the owner only (the form is his): how many of the items it covers today would go under their price floor (they keep their price)."""
+def _floor_map(warehouse, codes):
+    """discounts.floors_at for many items at once (the same rule: the branch's cost, else the item's, x the owner's floor %)."""
     from paris_erp import discounts as DS
 
+    pct = DS.floor_percent()
+    if not pct or not codes:
+        return {}
+    bins = dict(frappe.db.sql("select item_code, valuation_rate from `tabBin` where warehouse = %s and item_code in %s", (warehouse, tuple(codes))))
+    items = dict(frappe.db.sql("select name, valuation_rate from `tabItem` where name in %s", (tuple(codes),)))
+    out = {}
+    for c in codes:
+        cost = flt(bins.get(c)) or flt(items.get(c))
+        out[c] = round(cost * pct / 100.0, 2) if cost > 0 else None
+    return out
+
+
+def _eligible(doc):
+    """({warehouse: [item codes this promotion lowers there]}, how many are left out for their floor): every enabled till of its branch (or of
+    every branch), the items priced in that till's list that it covers, less those whose promotion price is under their floor now."""
     p = _as_dict(doc)
-    if cint(p["all_items"]):
-        return None
-    codes = set(p["items"]) | set(frappe.get_all("Item", filters={"variant_of": ["in", p["items"] or [""]]}, pluck="name"))
-    if p["groups"]:
-        codes |= set(frappe.get_all("Item", filters={"item_group": ["in", _with_sub_groups(p["groups"])]}, pluck="name", limit=2000))
+    p["groups"] = _with_sub_groups(p["groups"]) if p["groups"] else []
     profiles = frappe.get_all("POS Profile", filters={"disabled": 0, **({"warehouse": doc.branch} if doc.branch else {})},
                               fields=["warehouse", "selling_price_list"])
-    under = set()
+    out, under = {}, 0
     for pr in profiles:
-        prices = {r.item_code: flt(r.price_list_rate) for r in frappe.get_all("Item Price", filters={"price_list": pr.selling_price_list,
-                  "item_code": ["in", list(codes) or [""]], "customer": ["is", "not set"]}, fields=["item_code", "price_list_rate"])}
-        fl = DS.floors_at(pr.warehouse, list(prices))
-        under |= {c for c, v in prices.items() if fl.get(c) and L.price(v, doc.percent) < flt(fl[c]) - 0.005}
-    return _("{0} item(s) would go under their price floor and keep their regular price.").format(len(under)) if under else None
+        if not pr.warehouse or not pr.selling_price_list:
+            continue
+        prices = {}
+        for r in frappe.get_all("Item Price", filters={"price_list": pr.selling_price_list, "customer": ["is", "not set"]},
+                                fields=["item_code", "price_list_rate"]):
+            prices.setdefault(r.item_code, flt(r.price_list_rate))
+        info = frappe.get_all("Item", filters={"name": ["in", list(prices) or [""]], "disabled": 0}, fields=["name", "variant_of", "item_group"])
+        hit = [i.name for i in info if L.matches(p, i.name, i.variant_of, {i.item_group})]
+        fl = _floor_map(pr.warehouse, hit)
+        keep = []
+        for c in hit:
+            if fl.get(c) and L.price(prices[c], p["percent"]) < flt(fl[c]) - 0.005:
+                under += 1
+            else:
+                keep.append(c)
+        out.setdefault(pr.warehouse, set()).update(keep)
+    return {w: sorted(v) for w, v in out.items()}, under
 
 
 def on_update(doc, method=None):
@@ -126,72 +159,68 @@ def _with_sub_groups(groups):
     return list(out)
 
 
-def _promotions(day, branch):
-    rows = frappe.get_all(DT, filters={"enabled": 1, "valid_from": ["<=", day], "valid_until": [">=", day]},
-                          fields=["name", "percent", "branch", "valid_from", "valid_until", "all_items", "enabled"])
-    rows = [r for r in rows if not r.branch or r.branch == branch]
-    if not rows:
-        return []
-    names = [r.name for r in rows]
-    items, groups = {}, {}
-    for r in frappe.get_all("PARIS Promotion Item", filters={"parent": ["in", names], "parenttype": DT}, fields=["parent", "item_code"]):
-        items.setdefault(r.parent, []).append(r.item_code)
-    for r in frappe.get_all("PARIS Promotion Group", filters={"parent": ["in", names], "parenttype": DT}, fields=["parent", "item_group"]):
-        groups.setdefault(r.parent, []).append(r.item_group)
-    return [dict(r, items=items.get(r.name, []), groups=_with_sub_groups(groups[r.name]) if r.name in groups else []) for r in rows]
-
-
-def apply(profile, prices, day=None):
-    """(prices with the promotions in them, {item_code: {"promotion", "regular_price"}}); prices: {item_code: regular price}."""
-    from paris_erp import discounts as DS
-
-    if not prices or not frappe.db.table_exists(DT):
-        return dict(prices or {}), {}
-    day = getdate(day or clock.today())
-    promos = _promotions(day, profile.warehouse)
-    if not promos:
-        return dict(prices), {}
-    info = {i.name: i for i in frappe.get_all("Item", filters={"name": ["in", list(prices)]}, fields=["name", "variant_of", "item_group"])}
-    hit = {}
-    for code in prices:
-        it = info.get(code)
-        if not it:
+def _promotions(day, branch, as_of=None, ended_too=False):
+    """The promotions of a branch on a day (as_of: made at or before then); ended_too: also those that ended the day before."""
+    first = add_days(day, -1) if ended_too else day
+    rows = frappe.get_all(DT, filters={"enabled": 1, "valid_from": ["<=", day], "valid_until": [">=", first]},
+                          fields=["name", "percent", "branch", "valid_from", "valid_until", "all_items", "enabled", "eligible", "creation"])
+    out = []
+    for r in rows:
+        if r.branch and r.branch != branch:
             continue
-        p = L.best(promos, code, it.variant_of, {it.item_group}, day, profile.warehouse)
-        if p:
-            hit[code] = p
-    if not hit:
-        return dict(prices), {}
-    floors = DS.floors(profile, list(hit))
+        if as_of and get_datetime(r.creation) > get_datetime(as_of):
+            continue
+        try:
+            codes = set(json.loads(r.eligible or "{}").get(branch) or [])
+        except (TypeError, ValueError):
+            codes = set()
+        out.append(dict(r, all_items=0, items=sorted(codes), groups=[]))
+    return out
+
+
+def apply(profile, prices, day=None, as_of=None):
+    """(prices with the promotions in them, {item_code: {"promotion", "regular_price"}}, touched item codes); prices: {item_code: regular price}."""
+    if not prices or not frappe.db.table_exists(DT):
+        return dict(prices or {}), {}, set()
+    day = getdate(day or clock.today())
+    promos = _promotions(day, profile.warehouse, as_of)
+    touched = set()
+    for p in _promotions(day, profile.warehouse, ended_too=True):
+        touched |= set(p["items"]) & set(prices)
     out, meta = dict(prices), {}
-    for code, p in hit.items():
-        new = L.price(prices[code], p["percent"])
-        f = floors.get(code)
-        if f and new < flt(f) - 0.005:
-            continue                                   # under the floor: the regular price stays (the floor is never sent)
-        out[code] = new
-        meta[code] = {"promotion": p["name"], "regular_price": flt(prices[code])}
-    return out, meta
+    for code in prices:
+        p = L.best(promos, code, None, (), day, profile.warehouse)        # eligible lists name every item itself (fixed at save)
+        if p:
+            out[code] = L.price(prices[code], p["percent"])
+            meta[code] = {"promotion": p["name"], "regular_price": flt(prices[code])}
+    return out, meta, touched
+
+
+def price_on(promotion, item_code, day, warehouse, regular):
+    """The promotion price of one item on a day in a branch, or None when that promotion did not lower it then (discounts.measure)."""
+    if not promotion or not frappe.db.exists(DT, promotion):
+        return None
+    for p in _promotions(getdate(day), warehouse):
+        if p["name"] == promotion and item_code in p["items"]:
+            return L.price(regular, p["percent"])
+    return None
 
 
 def changed_codes(profile, since):
     """The items to send again to a till that last read at `since`: those of a promotion changed since then, or that started or ended on a day
-    after it. Every item when such a promotion is for every item (None means: all)."""
+    after it (its eligible list for this branch)."""
     if not since or not frappe.db.table_exists(DT):
         return set()
     sday = getdate(since)
-    rows = frappe.db.sql(f"""select name, all_items, branch from `tab{DT}` where modified > %(s)s or (valid_from between %(d)s and %(t)s)
+    rows = frappe.db.sql(f"""select name, branch, eligible from `tab{DT}` where modified > %(s)s or (valid_from between %(d)s and %(t)s)
                              or (valid_until between %(d0)s and %(t)s)""",
                          {"s": since, "d": sday, "t": clock.today(), "d0": add_days(sday, -1)}, as_dict=True)
-    rows = [r for r in rows if not r.branch or r.branch == profile.warehouse]
-    if any(cint(r.all_items) for r in rows):
-        return None
-    names = [r.name for r in rows]
-    if not names:
-        return set()
-    codes = set(frappe.get_all("PARIS Promotion Item", filters={"parent": ["in", names], "parenttype": DT}, pluck="item_code"))
-    codes |= set(frappe.get_all("Item", filters={"variant_of": ["in", list(codes) or [""]]}, pluck="name"))
-    groups = frappe.get_all("PARIS Promotion Group", filters={"parent": ["in", names], "parenttype": DT}, pluck="item_group")
-    if groups:
-        codes |= set(frappe.get_all("Item", filters={"item_group": ["in", _with_sub_groups(groups)]}, pluck="name"))
+    codes = set()
+    for r in rows:
+        if r.branch and r.branch != profile.warehouse:
+            continue
+        try:
+            codes |= set(json.loads(r.eligible or "{}").get(profile.warehouse) or [])
+        except (TypeError, ValueError):
+            continue
     return codes

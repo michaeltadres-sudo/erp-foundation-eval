@@ -54,7 +54,7 @@ WHAT = {"EXP-VIEW": "Viewing branch expenses", "EXP-RECORD": "Recording a branch
         "EXP-CANCEL": "Cancelling a posted branch expense", "EXP-REPORT": "The monthly branch expenses report",
         "EXP-DESK": "The branch expenses screen in the desk", "EXP-DESK-REPORT": "The monthly branch expenses report in the desk"}
 LOCKED = ("branch", "category", "amount", "expense_date", "cash_account", "receipt", "note", "company")
-CONTROLLED = ("no_receipt", "status", "approval_kind", "recorded_by", "recorded_on", "approved_by", "approved_on", "journal_entry", "reverse_journal",
+CONTROLLED = ("no_receipt", "over_budget", "status", "approval_kind", "recorded_by", "recorded_on", "approved_by", "approved_on", "journal_entry", "reverse_journal",
               "closed_by", "closed_on", "closed_reason")
 CAT_FIELDS = ("category_name", "enabled", "description", "expense_account", "auto_approve_limit", "monthly_auto_cap")
 READ_TYPES = (None, "read", "select", "print", "email")
@@ -350,7 +350,8 @@ def after_insert(doc, method=None):
         _post(doc, "Owner", doc.recorded_by)
         return
     state, bud = _budget_state(doc)               # D-146: the branch's monthly budget
-    if state == "over":                            # past the budget: never approved by itself
+    if state == "over":                            # past the budget: never approved by itself, and by the owner himself only
+        _set(doc, over_budget=1)
         _notify_owner_budget(doc, bud, over=True)
         _alert_owner(doc)
         return
@@ -375,8 +376,10 @@ def _budget_state(doc):
         return "none", None
     y, m = L.month_of(getdate(doc.expense_date))
     start, end = L.month_bounds(y, m)
+    # a locking read (review 29 Dec, finding 1): under REPEATABLE READ a plain read would use the snapshot from before the wait on the lock
     held = flt(frappe.db.sql("""select ifnull(sum(`amount`), 0) from `tabPARIS Branch Expense` where `branch` = %(b)s
-                                and `status` in ('Posted', 'Pending Approval') and `expense_date` between %(s)s and %(e)s and `name` != %(n)s""",
+                                and `status` in ('Posted', 'Pending Approval') and `expense_date` between %(s)s and %(e)s and `name` != %(n)s
+                                for update""",
                              {"b": doc.branch, "s": start, "e": end, "n": doc.name})[0][0])
     return L.budget_state(held, doc.amount, row[0].monthly_budget, row[0].alert_percent), row[0]
 
@@ -393,7 +396,8 @@ def _month_auto_total(doc):
     y, m = L.month_of(getdate(doc.expense_date))
     start, end = L.month_bounds(y, m)
     return flt(frappe.db.sql("""select ifnull(sum(`amount`), 0) from `tabPARIS Branch Expense` where `branch` = %(b)s and `category` = %(c)s
-                                and `status` = 'Posted' and `approval_kind` = 'Auto' and `expense_date` between %(s)s and %(e)s and `name` != %(n)s""",
+                                and `status` = 'Posted' and `approval_kind` = 'Auto' and `expense_date` between %(s)s and %(e)s and `name` != %(n)s
+                                for update""",
                              {"b": doc.branch, "c": doc.category, "s": start, "e": end, "n": doc.name})[0][0])
 
 
@@ -546,6 +550,8 @@ def approve(name: str, note: str | None = None):
         _refuse("FOUR_EYES", _("The person who recorded an expense does not approve it."))
     if not owner and cint(doc.no_receipt):            # D-145 item 6: an expense with no receipt photo waits for the owner himself
         _refuse("OWNER_ONLY", _("An expense recorded without a receipt photo is approved by the owner only."))
+    if not owner and cint(doc.over_budget):           # D-146: past the branch's monthly budget, it waits for the owner himself
+        _refuse("OWNER_ONLY", _("An expense past the branch's monthly budget is approved by the owner only."))
     _owner_session(f"approval of branch expense {doc.name}")
     has_permission("EXP-VIEW", doc=doc)              # the PARIS rule, not the role table (D-097)
     _post(doc, "Owner" if owner else "Granted", user)
@@ -739,15 +745,10 @@ def on_update_budget(doc, method=None):
 
 
 def on_trash_budget(doc, method=None):
-    from paris_erp import audit_log
-    from paris_erp import limits
-
     if frappe.flags.in_uninstall:
         return
-    if not _owner_view(frappe.session.user):
-        limits._refuse_owner(_("Removing a branch's monthly expense budget"))
-    audit_log.log("expense_budget_removed", BUD, doc.name, branch=doc.branch,
-                  details={"before": {f: cstr(doc.get(f)) for f in BUD_FIELDS}})
+    # review 29 Dec (finding 12): a change of a budget always carries a reason; to stop it the owner sets it to 0 with one
+    _refuse("EXPENSE_LOCKED", _("A branch budget is never deleted: the owner sets it to 0 (no budget), with a reason."))
 
 
 def on_trash_category(doc, method=None):

@@ -9,7 +9,7 @@ changed prices to that price list (Item Price, so pricing.log_change keeps the h
 the cost (a System Manager who is not the owner included)."""
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, getdate, today
 
 from paris_erp import labels as LB
 from paris_erp import margin_pricing_logic as L
@@ -100,8 +100,11 @@ def apply_price_plan(receipt: str, percent=None, round_to="5", price_list: str |
         if not row["changes"]:
             continue
         found = frappe.get_all("Item Price", filters={"price_list": pl, "item_code": row["item_code"], "customer": ["is", "not set"],
-                                                      "batch_no": ["is", "not set"]}, fields=["name", "uom", "packing_unit"])
-        mine = [f for f in found if (not f.uom or f.uom == uoms.get(row["item_code"])) and flt(f.packing_unit) <= 1]
+                                                      "batch_no": ["is", "not set"]}, fields=["name", "uom", "packing_unit", "valid_from", "valid_upto"])
+        day = getdate(today())
+        # only the row valid today (review 29 Dec, finding 12): a future or an expired price is left as it is
+        mine = [f for f in found if (not f.uom or f.uom == uoms.get(row["item_code"])) and flt(f.packing_unit) <= 1
+                and (not f.valid_from or getdate(f.valid_from) <= day) and (not f.valid_upto or getdate(f.valid_upto) >= day)]
         if mine:
             for f in mine:
                 d = frappe.get_doc("Item Price", f.name)

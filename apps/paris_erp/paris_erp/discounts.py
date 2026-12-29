@@ -767,6 +767,15 @@ def measure(doc):
     for row in doc.get("items") or []:
         rate = flt(row.get("rate"))
         ref = max(flt(row.get("price_list_rate")), _server_ref(doc, row, plist, cache))
+        if row.get("paris_promotion"):
+            # D-146: a line priced by a till promotion that lowered this item on the invoice's day in its branch is measured from the
+            # promotion price (checked here on the server, never taken from the line)
+            from paris_erp import promotions as PROMO
+
+            pp = PROMO.price_on(row.get("paris_promotion"), row.get("item_code"), doc.get("posting_date"),
+                                row.get("warehouse") or doc.get("set_warehouse"), _server_ref(doc, row, plist, cache))
+            if pp is not None:
+                ref = max(flt(row.get("price_list_rate")), pp)
         if ref <= 0:
             ref = rate                                       # no price anywhere: nothing to measure a line discount against
         net = flt(row.get("net_rate")) if row.get("net_rate") not in (None, "") else rate

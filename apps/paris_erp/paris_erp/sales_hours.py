@@ -23,7 +23,9 @@ def get_sales_by_hour(day_from: str | None = None, day_to: str | None = None, br
     profiles = B.profiles_of_branches(list(shown))
     rows = []
     if profiles:
-        rows = frappe.db.sql("""select hour(posting_time) as hour, posting_date as day, is_return, grand_total as total
+        # an offline sale counts at the hour it was made, not the hour it was synced (review 29 Dec, finding 11)
+        made = "coalesce(hour(paris_offline_created_at), hour(posting_time))" if frappe.db.has_column("Sales Invoice", "paris_offline_created_at") else "hour(posting_time)"
+        rows = frappe.db.sql(f"""select {made} as hour, posting_date as day, is_return, grand_total as total
                                 from `tabSales Invoice` where docstatus = 1 and posting_date between %s and %s and pos_profile in %s""",
                              (a, b, tuple(profiles)), as_dict=True)
     hours = L.by_hour(rows)

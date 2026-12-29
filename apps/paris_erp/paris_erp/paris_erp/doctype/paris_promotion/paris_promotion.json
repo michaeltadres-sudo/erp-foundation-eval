@@ -20,7 +20,8 @@
   "section_why",
   "reason",
   "set_by",
-  "under_floor_note"
+  "under_floor_note",
+  "eligible"
  ],
  "fields": [
   {
@@ -106,7 +107,17 @@
    "fieldname": "under_floor_note",
    "fieldtype": "Small Text",
    "label": "ملاحظة",
-   "read_only": 1
+   "read_only": 1,
+   "permlevel": 2
+  },
+  {
+   "fieldname": "eligible",
+   "fieldtype": "Long Text",
+   "label": "Eligible items per branch (server only)",
+   "read_only": 1,
+   "permlevel": 2,
+   "hidden": 1,
+   "description": "D-146 review finding 4: the items this promotion lowers in each branch, fixed when the owner saved it before it started (those under their price floor then are left out). Read by the server only."
   }
  ],
  "links": [],
@@ -125,10 +136,6 @@
    "create": 1,
    "delete": 1,
    "report": 1
-  },
-  {
-   "role": "PARIS Branch Manager",
-   "read": 1
   }
  ],
  "autoname": "hash",

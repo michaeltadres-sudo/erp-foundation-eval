@@ -18,6 +18,7 @@
   "receipt",
   "note",
   "no_receipt",
+  "over_budget",
   "section_status",
   "status",
   "approval_kind",
@@ -97,6 +98,14 @@
    "read_only": 1,
    "default": "0",
    "description": "D-145 item 6: under the owner's amount (PARIS Settings) the photo may be left out; set by the server only, and such an expense always waits for the owner."
+  },
+  {
+   "fieldname": "over_budget",
+   "fieldtype": "Check",
+   "label": "Past the branch's monthly budget / فوق الميزانية",
+   "read_only": 1,
+   "default": "0",
+   "description": "D-146: set by the server only when the expense took the month past the branch's budget; such an expense waits for the owner himself."
   },
   {
    "fieldname": "section_status",

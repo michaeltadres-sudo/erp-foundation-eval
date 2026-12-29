@@ -34,9 +34,9 @@ def matches(p, code, template, groups):
 
 
 def best(promos, code, template, groups, day, branch):
-    """The one promotion of an item: the biggest of those that apply (never added together); the oldest name wins a tie."""
+    """The one promotion of an item: the biggest of those that apply (never added together); a tie goes to the older one (made first)."""
     hits = [p for p in promos or [] if active(p, day, branch) and matches(p, code, template, groups)]
-    return max(hits, key=lambda p: (float(p["percent"]), [-ord(ch) for ch in str(p["name"])]), default=None)
+    return min(hits, key=lambda p: (-float(p["percent"]), str(p.get("creation") or ""), str(p["name"])), default=None)
 
 
 def price(regular, percent):
@@ -60,6 +60,8 @@ def problems(new, before, today):
             return ["PROMO_LOCKED"]
         if _day(new.get("valid_until")) < today:
             return ["PROMO_PAST"]
+        if (_day(new.get("valid_until")) - _day(before.get("valid_from"))).days + 1 > MAX_DAYS:
+            return ["PROMO_TOO_LONG"]
         return []
     pct = float(new.get("percent") or 0)
     if not (MIN_PERCENT <= pct <= MAX_PERCENT):

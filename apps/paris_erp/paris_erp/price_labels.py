@@ -45,7 +45,11 @@ def _since(text):
 
 def collect(branch, since=None):
     """-> {since, items: [{item_code, item_name, color, size, price, pieces}], labels: [one per piece], no_barcode, no_price} after the gate."""
+    from paris_erp import stocktake
+
     _gate(branch)
+    if stocktake.blind_warehouse(frappe.session.user, branch):       # one label per piece is the stock count (review 29 Dec, finding 5)
+        _refuse(_("Labels by stock are not printed while you count this branch (blind count)"))
     day = _since(since)
     price_list = LB._price_list_of_warehouse(branch)
     rows = frappe.get_all("Item Price", filters={"price_list": price_list}, fields=["item_code", "creation", "modified", "valid_from", "customer", "batch_no"]) if price_list else []

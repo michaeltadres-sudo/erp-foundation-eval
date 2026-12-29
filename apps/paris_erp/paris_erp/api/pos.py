@@ -264,7 +264,7 @@ def _item_rows(profile, codes):
                            fields=["name", "item_name", "variant_of", "image", "stock_uom"])
     prices = _prices(profile, [i.name for i in items])
     items = [i for i in items if i.name in prices]
-    prices, promo = PROMO.apply(profile, prices)          # D-146: the till's price IS the promotion price on its days (the floor never sent)
+    prices, promo, _touched = PROMO.apply(profile, prices)          # D-146: the till's price IS the promotion price on its days (no floor sent)
     stock = _stock(profile, [i.name for i in items])
     from paris_erp import stocktake
 
@@ -674,7 +674,7 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None, exchange=
     prices = _price_at(profile, codes, when) if offline else _prices(profile, codes)
     # D-146: the promotion of the day the sale was made (today online, the offline day on sync) is the price; owner-approved, so it is not
     # measured against any cap (the cashier discounts are, on top of it); an item under its floor keeps its regular price (paris_erp.promotions)
-    prices, promo_of = PROMO.apply(profile, prices, get_datetime(when).date() if offline else None)
+    prices, promo_of, touched = PROMO.apply(profile, prices, get_datetime(when).date() if offline else None, as_of=when if offline else None)
     client_price_differs = False
     rows, plan_in, need = [], [], {}
     for i, x in enumerate(lines, start=1):
@@ -688,6 +688,11 @@ def _build_and_submit(data, profile, offline=False, credit_notes=None, exchange=
                  + (f" at {when}" if offline else ""))
         if x.get("price") not in (None, "") and abs(flt(x.get("price")) - price) > TOL:
             client_price_differs = True
+            if not offline and x["item_code"] in touched:
+                # D-146: the screen read its prices before a promotion on this item started or ended: it reads them again, the customer is
+                # never charged a price the screen did not show
+                fail("PROMO_PRICE_CHANGED", f"{x['item_code']}: the offer price changed ({flt(x.get('price')):g} on the screen, {price:g} now); "
+                     "read the prices again")
         need[x["item_code"]] = need.get(x["item_code"], 0.0) + qty
         plan_in.append({"item_code": x["item_code"], "price": price, "qty": qty, "pct": disc, "amt": amt})
         rows.append({"item_code": x["item_code"], "qty": qty, "price_list_rate": price, "discount_percentage": disc,
@@ -1828,10 +1833,11 @@ def _review_draft(entry, profile):
         elif L.valid_phone(phone):
             customer = frappe.db.get_value("Customer", {"paris_mobile": phone}, "name") or customer
         codes = [cstr(x.get("item_code")) for x in entry.get("items") or []]
-        prices = _price_at(profile, codes, when) if when else {}
+        prices, promo_then = _price_at(profile, codes, when) if when else {}, {}
         if prices:
-            prices = PROMO.apply(profile, prices, get_datetime(when).date())[0]      # D-146: the promotion of the offline day, as the sale
-        current = PROMO.apply(profile, _prices(profile, codes))[0]
+            # D-146: the promotion of the offline day that existed when the sale was made, as the sale itself (review 29 Dec, findings 3, 9)
+            prices, promo_then, _t = PROMO.apply(profile, prices, get_datetime(when).date(), as_of=when)
+        current, promo_now, _t = PROMO.apply(profile, _prices(profile, codes))
         types = _mode_types(profile)
         from paris_erp import sales_team
 
@@ -1843,9 +1849,11 @@ def _review_draft(entry, profile):
             if price is None or not frappe.db.exists("Item", c):
                 continue
             amt = min(abs(flt(x.get("discount_amount"))), price)          # F37: a fixed amount per piece is kept on the draft for review
+            pm = (promo_then if c in prices else promo_now).get(c) or {}
             items.append({"item_code": c, "qty": flt(x.get("qty")) or 1, "price_list_rate": price, "rate": price - amt if amt else price,
                           "discount_percentage": 0 if amt else flt(x.get("discount_percentage")), "warehouse": profile.warehouse,
                           "paris_line_note": cstr(x.get("note")).strip() or None,
+                          "paris_promotion": pm.get("promotion"), "paris_regular_price": pm.get("regular_price"),
                           "paris_sales_person": draft_sp[n] if n < len(draft_sp) else None})
         if not items:
             frappe.db.rollback(save_point=sp)
