@@ -301,6 +301,7 @@ def boot_session(bootinfo):
         _prime({d for k in keys for d in u[k] if isinstance(d, str)})
         for k in keys:
             u[k] = [d for d in u[k] if not isinstance(d, str) or doctype_ok(user, d)]
+    _arabic_paris_sidebar(bootinfo)          # D-145 item 11 (trial remark T2): for everyone, the owner too
     figures = _figures_closed(user)
     if not h and not figures:
         return
@@ -315,6 +316,19 @@ def boot_session(bootinfo):
         bootinfo["paris_workspace"]["hide"] = rules
     except Exception:  # noqa: BLE001  (the desk still opens; every hidden target is refused by the server all the same)
         frappe.log_error(title="paris_erp role_screens boot links", message=frappe.get_traceback())
+
+
+def _arabic_paris_sidebar(bootinfo):
+    """The desk's own sidebar of the PARIS ERP module: internal doctypes off it, the rest in Arabic (sidebar_ar). Only the view."""
+    try:
+        from paris_erp import sidebar_ar
+
+        for entry in (bootinfo.get("module_sidebars") or {}).values():
+            if isinstance(entry, dict) and entry.get("module") == "PARIS ERP" and isinstance(entry.get("items"), list):
+                entry["items"] = sidebar_ar.arabic_sidebar(entry["items"])
+                entry["label"] = "باريس"
+    except Exception:  # noqa: BLE001  (the desk still opens, in English names)
+        frappe.log_error(title="paris_erp arabic sidebar", message=frappe.get_traceback())
 
 
 def extend_bootinfo(bootinfo=None, **kwargs):
