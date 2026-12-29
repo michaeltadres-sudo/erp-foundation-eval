@@ -90,6 +90,7 @@ ENTRIES = [
     _e("stocktake_phone", "stock", None, "www", "stocktake", "عدّ الجرد بالموبايل", "امسح الباركود وعدّ", (O, M, K), module="paris_erp.stocktake_page"),
     _e("purchase_invoices", "stock", None, "doctype", "Purchase Invoice", "فواتير الشراء", "بضاعة جاية من المورد", (O,)),
     _e("purchase_orders", "stock", None, "doctype", "Purchase Order", "أوامر الشراء", "", (O,)),
+    _e("goods_receiving", "stock", None, "page", "paris-goods-receiving", "استلام بضاعة", "اللي وصل من المورد بالعدد بس", (O, M, K)),      # D-145 item 3
     _e("damaged", "stock", None, "page", "paris-damaged", "تسجيل تالف", "قطعة فيها عيب أو اتكسرت", (O, M)),
     _e("items", "stock", None, "doctype", "Item", "الأصناف والأسعار", "", (O,)),
     # ---- الفلوس

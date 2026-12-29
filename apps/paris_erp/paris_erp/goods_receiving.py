@@ -1,0 +1,146 @@
+"""D-145 item 3 (owner, 26 Dec 2026): GOODS RECEIVING AT THE BRANCH, QUANTITIES ONLY. Desk page /desk/paris-goods-receiving («استلام بضاعة»).
+
+pending(): the submitted Purchase Orders coming to the caller's branch (an order line's warehouse is his branch) and not fully received: for
+the branch's stock keeper (his one PARIS Stock Keeper warehouse) or a branch manager (his branches); the owner sees every branch. Each line
+carries its code, name, unit and quantities only (SAFE_LINE): no rate, amount, price or total is read into the answer.
+count(purchase_order, lines, note): what he counted, per order line. The server makes a DRAFT Purchase Receipt from the order, line by line
+(purchase_order / purchase_order_item set, the order's rate, unit, accounts and taxes copied on the server: the prices never reach him; not
+ERPNext's make_purchase_receipt, which asks the caller for read and create rights the branch staff do not have), with the counted
+quantities in his branch, and never submits it: the owner or the accountant checks and submits it on the desk. Every difference from what was
+still due is in the answer and in the audit log (goods_counted). One draft per order at a time (BUSY until it is submitted or deleted).
+Refusals: NOT_A_RECEIVER (not a keeper, manager or the owner), NOT_YOUR_BRANCH, BAD_PAYLOAD, BUSY."""
+import json
+
+import frappe
+from frappe import _
+from frappe.utils import cstr, flt
+
+from paris_erp import branch as B
+
+PO, POI, PR, PRI = "Purchase Order", "Purchase Order Item", "Purchase Receipt", "Purchase Receipt Item"
+SAFE_LINE = ("row", "item_code", "item_name", "uom", "ordered", "received", "due")
+LIMIT = 100
+_SANCTIONED = set()       # id() of the Purchase Receipt objects count() is inserting right now (server code only; nothing in a request can name one)
+
+
+def sanctioned(doc, method=None):
+    """branch.guard_stock_document asks this first: True only for the very DRAFT Purchase Receipt count() is inserting, in its validate."""
+    return id(doc) in _SANCTIONED and doc.doctype == PR and method == "validate" and doc.is_new() and not doc.docstatus
+
+
+def _refuse(code, msg, exc=frappe.PermissionError):
+    frappe.throw(_("[{0}] {1}").format(code, msg), exc, title=_("PARIS"))
+
+
+def _branches(user):
+    """None = every branch (the owner); else the branches he receives for."""
+    from paris_erp.owner import is_owner
+    from paris_erp.stock_keeper_logic import KEEPER_ROLE
+
+    if is_owner(user):
+        return None
+    roles = set(frappe.get_roles(user))
+    out = set()
+    if KEEPER_ROLE in roles and B.keeper_branch(user):
+        out.add(B.keeper_branch(user))
+    if B.MANAGER_ROLE in roles:
+        out |= {b for b in B.user_branches(user) if B.manages_branch(b, user)}
+    if not out:
+        _refuse("NOT_A_RECEIVER", _("Receiving goods is for the branch's stock keeper or manager."))
+    return sorted(out)
+
+
+def _lines(po, br):
+    rows = frappe.get_all(POI, filters={"parent": po, "parenttype": PO}, fields=["name", "item_code", "item_name", "uom", "qty", "received_qty", "warehouse"],
+                          order_by="idx asc")
+    return [{"row": r.name, "item_code": r.item_code, "item_name": r.item_name, "uom": r.uom, "ordered": flt(r.qty), "received": flt(r.received_qty),
+             "due": max(0.0, flt(r.qty) - flt(r.received_qty)), "warehouse": r.warehouse} for r in rows if br is None or r.warehouse in br]
+
+
+def _busy(po):
+    return frappe.db.sql(f"""select distinct pr.name from `tab{PR}` pr join `tab{PRI}` i on i.parent = pr.name
+                             where pr.docstatus = 0 and i.purchase_order = %s""", (po,), pluck=True)
+
+
+@frappe.whitelist(methods=["GET"])
+def pending():
+    user = frappe.session.user
+    br = _branches(user)
+    cond, args = "", {}
+    if br is not None:
+        cond = "and i.warehouse in %(br)s"
+        args["br"] = tuple(br or ["-"])
+    names = frappe.db.sql(f"""select distinct po.name from `tab{PO}` po join `tab{POI}` i on i.parent = po.name and i.parenttype = '{PO}'
+                              where po.docstatus = 1 and po.status not in ('Closed', 'Completed', 'On Hold') and ifnull(po.per_received, 0) < 100
+                                and i.qty > ifnull(i.received_qty, 0) {cond}
+                              order by po.schedule_date asc limit {LIMIT}""", args, pluck=True)
+    out = []
+    for n in names:
+        h = frappe.db.get_value(PO, n, ["supplier_name", "schedule_date"], as_dict=True) or {}
+        lines = [{k: x[k] for k in SAFE_LINE} for x in _lines(n, br) if x["due"] > 0]
+        if lines:
+            out.append({"purchase_order": n, "supplier": h.get("supplier_name"), "expected": cstr(h.get("schedule_date")), "lines": lines,
+                        "waiting_draft": bool(_busy(n))})
+    return {"branches": br, "orders": out}
+
+
+@frappe.whitelist(methods=["POST"])
+def count(purchase_order: str, lines, note: str | None = None):
+    from frappe.utils import nowdate
+
+    from paris_erp import audit_log
+
+    user = frappe.session.user
+    br = _branches(user)
+    if not isinstance(purchase_order, str) or not frappe.db.exists(PO, purchase_order) or frappe.db.get_value(PO, purchase_order, "docstatus") != 1:
+        _refuse("BAD_PAYLOAD", _("Unknown purchase order."), frappe.ValidationError)
+    frappe.db.sql(f"select name from `tab{PO}` where name = %s for update", (purchase_order,))        # one count at a time per order
+    mine = {x["row"]: x for x in _lines(purchase_order, br)}
+    if not mine:
+        _refuse("NOT_YOUR_BRANCH", _("This order does not come to your branch."))
+    try:
+        got = json.loads(lines) if isinstance(lines, str) else list(lines or [])
+        counted = {}
+        for x in got:
+            q = x.get("qty")
+            if isinstance(q, bool) or not isinstance(q, (int, float)) or q < 0 or x.get("row") not in mine:
+                raise ValueError(str(x)[:80])
+            counted[x["row"]] = flt(q)
+    except (ValueError, TypeError, AttributeError, json.JSONDecodeError) as e:
+        _refuse("BAD_PAYLOAD", _("A count is a list of order lines of your branch with a number of pieces (0 or more): {0}").format(cstr(e)[:80]),
+                frappe.ValidationError)
+    if not counted or not any(v > 0 for v in counted.values()):
+        _refuse("BAD_PAYLOAD", _("Type what you counted."), frappe.ValidationError)
+    if _busy(purchase_order):
+        _refuse("BUSY", _("A count of this order is already waiting for the owner or the accountant."), frappe.ValidationError)
+    po = frappe.get_doc(PO, purchase_order)
+    doc = frappe.new_doc(PR)
+    doc.update({"supplier": po.supplier, "company": po.company, "currency": po.currency, "conversion_rate": po.conversion_rate,
+                "buying_price_list": po.buying_price_list, "price_list_currency": po.price_list_currency, "plc_conversion_rate": po.plc_conversion_rate,
+                "posting_date": nowdate(), "taxes_and_charges": po.get("taxes_and_charges")})
+    keep = []
+    for it in po.items:
+        q = counted.get(it.name)
+        if q and it.name in mine:
+            keep.append(doc.append("items", {"item_code": it.item_code, "item_name": it.item_name, "description": it.description, "uom": it.uom,
+                                             "stock_uom": it.stock_uom, "conversion_factor": it.conversion_factor, "qty": q, "received_qty": q,
+                                             "rate": it.rate, "price_list_rate": it.price_list_rate, "discount_percentage": it.discount_percentage,
+                                             "warehouse": it.warehouse, "purchase_order": po.name, "purchase_order_item": it.name,
+                                             "cost_center": it.get("cost_center"), "expense_account": it.get("expense_account"), "project": it.get("project")}))
+    for t in po.get("taxes") or []:
+        doc.append("taxes", {k: t.get(k) for k in ("charge_type", "account_head", "description", "rate", "cost_center", "category", "add_deduct_tax",
+                                                   "included_in_print_rate", "row_id")})
+    if br is not None and len({it.warehouse for it in keep}) == 1:
+        doc.set_warehouse = keep[0].warehouse
+    doc.remarks = cstr(note).strip()[:500] or None
+    doc.flags.ignore_permissions = True
+    _SANCTIONED.add(id(doc))
+    try:
+        doc.insert()                     # a draft: the owner or the accountant submits it (prices and accounts are theirs)
+    finally:
+        _SANCTIONED.discard(id(doc))
+    diffs = [{"item_code": mine[r]["item_code"], "item_name": mine[r]["item_name"], "due": mine[r]["due"], "counted": counted.get(r, 0.0),
+              "difference": round(counted.get(r, 0.0) - mine[r]["due"], 3)} for r in mine if counted.get(r, 0.0) != mine[r]["due"]]
+    audit_log.log("goods_counted", PR, doc.name, reason=cstr(note).strip()[:500] or None, branch=", ".join(sorted({it.warehouse for it in keep})),
+                  details={"purchase_order": purchase_order, "counted": {mine[r]["item_code"]: q for r, q in counted.items()}, "differences": diffs})
+    return {"receipt": doc.name, "differences": diffs}

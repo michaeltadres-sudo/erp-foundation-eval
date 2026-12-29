@@ -55,9 +55,10 @@ SCOPE = {
               # D-143 (owner, 25 Dec 2026): the daily report, damaged goods, month close, his branch's ranking card, attendance (each page's own server
               # rules keep him on his own branch)
               "pages": frozenset({"paris-pos", "paris-approvals", "paris-cash-handover", "paris-daily-report", "paris-damaged", "paris-month-close",
-                                  "paris-branch-rank", "paris-attendance", "paris-branch-desk"})},      # D-145 item 2: his one screen
+                                  "paris-branch-rank", "paris-attendance", "paris-branch-desk",
+                                  "paris-goods-receiving"})},      # D-145 items 2 and 3: his one screen, goods receiving (quantities only)
     KEEPER: {"modules": frozenset({"Stock"}), "doctypes": COMMON_DOCTYPES, "report_modules": frozenset({"Stock"}), "reports": frozenset(),
-             "pages": frozenset()},
+             "pages": frozenset({"paris-goods-receiving"})},      # D-145 item 3: goods receiving at his branch, quantities only
     ACCOUNTANT: {"modules": frozenset({"Accounts"}),
                  "doctypes": COMMON_DOCTYPES | _SALE | _BRANCH_STOCK | {"Supplier", "Supplier Group", "Purchase Order", "Employee", "Bank",
                                                                         "Bank Account", "Bank Account Type"},

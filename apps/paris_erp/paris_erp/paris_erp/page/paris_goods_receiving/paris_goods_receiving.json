@@ -1,0 +1,30 @@
+{
+ "content": null,
+ "creation": "2026-12-29 21:30:00.000000",
+ "docstatus": 0,
+ "doctype": "Page",
+ "icon": "package",
+ "idx": 0,
+ "modified": "2026-12-29 21:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "PARIS ERP",
+ "name": "paris-goods-receiving",
+ "owner": "Administrator",
+ "page_name": "paris-goods-receiving",
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "PARIS Branch Manager"
+  },
+  {
+   "role": "PARIS Stock Keeper"
+  }
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "استلام بضاعة"
+}
