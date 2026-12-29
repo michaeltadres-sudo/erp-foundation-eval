@@ -53,3 +53,10 @@ def test_review_fixes_transfers_and_stocktakes():
     the newest hundred."""
     assert "se.paris_receipt_status = 'Pending'" in BD and "not in ('Received'" not in BD
     assert "for status in OPEN_STOCKTAKES" in BD and "list_stocktakes(status=status)" in BD
+
+
+def test_no_sql_alias_is_a_reserved_word():
+    """paris-features 52551692542: `count(*) as lines` is refused by MariaDB (LINES is a reserved word): the screen fell with a SQL error."""
+    import re
+    for alias in re.findall(r"\bas\s+(\w+)", BD):
+        assert alias.lower() not in {"lines", "rows", "key", "keys", "range", "rank", "status_", "order", "group", "select", "table", "index"}, alias

@@ -68,3 +68,15 @@ def test_the_profile_stays_reachable_when_frappes_phone_bar_is_hidden():
     phone = nav[nav.index("body.pn-bar-on frappe-mobile-nav{display:none !important}") - 40:]
     assert "body.pn-bar-on #paris-nav .pn-tab.pn-me{display:flex" in phone[:600]
     assert "me:" in nav[nav.index("var ICONS"):nav.index("var ICONS") + 3000]
+
+
+def test_the_owner_drawer_guard_runs_before_erpnexts_own_checks():
+    """paris-features 52551692542: a non-owner disabling the owner's drawer while his shift is open met ERPNext's "ongoing POS sessions"
+    check first; the owner's guard now runs in before_validate, so every change by anyone else is refused as OWNER_ONLY whatever ERPNext
+    would say."""
+    hooks = (APP / "hooks.py").read_text(encoding="utf-8")
+    pp = hooks[hooks.index('"POS Profile": {'):hooks.index('"User": {', hooks.index('"POS Profile": {'))]
+    assert '"before_validate": "paris_erp.owner_till.guard_drawer"' in pp
+    ot = (APP / "owner_till.py").read_text(encoding="utf-8")
+    g = ot[ot.index("def guard_drawer("):ot.index("def validate_profile(")]
+    assert "OWNER_ONLY" in g and "owner_himself()" in g

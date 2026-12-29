@@ -533,8 +533,10 @@ def run():
         r2 = rec(U["mgr_b"], branch=wb, category=NOREC, amount=20)
         frappe.db.commit()
         check("with_a_photo_it_is_not_marked", lambda: (cint(get(r2["name"], "no_receipt")) == 0, str(r2)))
+        photo = upload(U["mgr_b"])          # (run 52551692542: uploading inside as_user put the session back to Administrator)
+
         def client_marks():
-            d = frappe.get_doc({"doctype": DT, "branch": wb, "category": NOREC, "amount": 22, "expense_date": str(TODAY), "receipt": upload(U["mgr_b"]),
+            d = frappe.get_doc({"doctype": DT, "branch": wb, "category": NOREC, "amount": 22, "expense_date": str(TODAY), "receipt": photo,
                                 "no_receipt": 1, "note": f"TEST F12 {TAG} client mark"})
             d.flags.ignore_permissions = True
             d.insert()

@@ -64,11 +64,11 @@ def overview():
         cond = "and d.t_warehouse in %(br)s"
         args["br"] = tuple(br or ["-"])
     rows = frappe.db.sql(f"""select se.name, se.posting_date, se.paris_receipt_status as receipt_status,
-                                    min(d.s_warehouse) as from_branch, min(d.t_warehouse) as to_branch, count(*) as lines, sum(d.qty) as qty
+                                    min(d.s_warehouse) as from_branch, min(d.t_warehouse) as to_branch, count(*) as line_count, sum(d.qty) as qty
                              from `tabStock Entry` se join `tabStock Entry Detail` d on d.parent = se.name and d.parenttype = 'Stock Entry'
                              where se.docstatus = 1 and se.purpose = 'Material Transfer'
                                and se.paris_receipt_status = 'Pending' {cond}
                              group by se.name, se.posting_date, se.paris_receipt_status order by se.posting_date asc limit {LIMIT}""", args, as_dict=True)
-    transfers = [{"name": r.name, "posting_date": cstr(r.posting_date), "from_branch": r.from_branch, "to_branch": r.to_branch, "lines": r.lines,
+    transfers = [{"name": r.name, "posting_date": cstr(r.posting_date), "from_branch": r.from_branch, "to_branch": r.to_branch, "lines": r.line_count,
                   "qty": flt(r.qty)} for r in rows]
     return {"branches": br, "returns": returns, "cash_moves": moves, "stocktakes": st, "transfers": transfers}
