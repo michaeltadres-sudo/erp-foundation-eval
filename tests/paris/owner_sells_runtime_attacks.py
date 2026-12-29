@@ -162,6 +162,21 @@ def _run():
         return p.name
     PA = as_user(OWNER, make_profile)
     frappe.db.commit()
+    # review: the branch has a salesperson, so a cashier's sale needs one and the owner's does not
+    parent_sp = frappe.get_all("Sales Person", filters={"is_group": 1}, pluck="name", limit=1)
+    SP = frappe.get_doc({"doctype": "Sales Person", "sales_person_name": f"TEST OWS SP {TAG}", "is_group": 0, "enabled": 1, "paris_branch": WA,
+                         "parent_sales_person": parent_sp[0] if parent_sp else None}).insert(ignore_permissions=True).name
+    WB = frappe.get_doc({"doctype": "Warehouse", "warehouse_name": f"OWS WB {TAG}", "company": COMPANY}).insert(ignore_permissions=True).name
+    def make_profile_b():
+        p = frappe.copy_doc(frappe.get_doc("POS Profile", PA))
+        p.set("__newname", f"TEST OWS PB {TAG}")
+        p.warehouse = WB
+        p.set("applicable_for_users", [{"user": CA, "default": 0}])
+        p.paris_limit_change_reason = f"TEST OWS second branch profile for the runtime run {TAG}"
+        p.insert(ignore_permissions=True)
+        return p.name
+    PB = as_user(OWNER, make_profile_b)
+    frappe.db.commit()
 
     def sale(profile):
         return json.dumps({"client_uuid": str(uuid.uuid4()), "pos_profile": profile, "items": [{"item_code": ITEM, "qty": 1}],
@@ -223,15 +238,37 @@ def _run():
     _out("owner_cannot_sell_in_the_cashier_shift", not ok and _code(str(r)) == "NO_OPEN_SHIFT", str(r) if not ok else r.get("invoice"))
 
     ok, r = attempt(OWNER, lambda: P.bootstrap(OD))
-    _out("owner_drawer_needs_no_salesperson", ok and cint((r.get("profile") or {}).get("salesperson_required", r.get("salesperson_required", 0))) == 0, "")
+    req_owner = (r.get("profile") or {}).get("salesperson_required") if ok and isinstance(r, dict) else None
+    ok2, r2 = attempt(CA, lambda: P.bootstrap(PA))
+    req_cash = (r2.get("profile") or {}).get("salesperson_required") if ok2 and isinstance(r2, dict) else None
+    _out("cashier_drawer_needs_a_salesperson_owner_drawer_does_not", req_cash == 1 and req_owner == 0, f"cashier={req_cash} owner={req_owner}")
+    ok, r = attempt(CA, lambda: P.submit_invoice(sale(PA)))
+    _out("cashier_sale_without_salesperson_refused", not ok and _code(str(r)) == "SALESPERSON_REQUIRED", str(r) if not ok else r.get("invoice"))
     ok, r = attempt(OWNER, lambda: P.submit_invoice(sale(OD)))
     inv = r.get("invoice") if ok and isinstance(r, dict) else None
     _out("owner_sells_in_his_drawer", ok and bool(inv), str(r) if not ok else inv)
     if inv:
         si = frappe.db.get_value("Sales Invoice", inv, ["owner", "pos_profile", "docstatus"], as_dict=True)
         _out("owner_sale_carries_his_name_and_drawer", si.owner == OWNER and si.pos_profile == OD and si.docstatus == 1, f"{si}")
-    ok, r = attempt(CA, lambda: P.submit_invoice(sale(PA)))
+    def sale_sp(profile):
+        d = json.loads(sale(profile))
+        d["sales_person"] = SP
+        return json.dumps(d)
+    ok, r = attempt(CA, lambda: P.submit_invoice(sale_sp(PA)))
     _out("cashier_still_sells_in_his_own_shift", ok, str(r) if not ok else r.get("invoice"))
+    ok, r = attempt(SM, lambda: P.submit_invoice(sale(OD)))
+    _out("a_system_manager_who_is_not_the_owner_cannot_sell_in_his_drawer", not ok, str(r) if not ok else r.get("invoice"))
+
+    def disable_drawer():
+        doc = frappe.get_doc("POS Profile", OD)
+        doc.disabled = 1
+        doc.save()
+    ok, r = attempt(SM, disable_drawer)
+    _out("nobody_else_changes_the_owner_drawer", not ok and "OWNER_ONLY" in str(r), str(r))
+    ok, r = attempt(SM, lambda: frappe.delete_doc("POS Profile", OD))
+    _out("nobody_else_deletes_the_owner_drawer", not ok and "OWNER_ONLY" in str(r), str(r))
+    ok, r = attempt(OWNER, lambda: OT.make_drawer(WB))
+    _out("owner_makes_a_drawer_in_a_second_branch", ok and r.get("made") == 1 and r.get("pos_profile") != OD, str(r))
 
     ok, r = attempt(OWNER, lambda: P.close_shift(OD, json.dumps({"Cash": 300})))
     closing = r.get("closing") if ok and isinstance(r, dict) else None

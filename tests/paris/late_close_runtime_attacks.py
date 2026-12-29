@@ -208,7 +208,7 @@ def _run():
     ok, r = attempt(CA, lambda: P.open_shift(PA, 100))
     _out("no_second_shift_while_the_old_one_is_open", not ok, f"ok={ok} {r if not ok else r.get('name')}")
     ok, r = attempt(CB, lambda: P.close_shift(PA, json.dumps({"Cash": 600})))
-    _out("another_cashier_cannot_close_it", not ok, f"ok={ok} {r if not ok else r.get('closing')}")
+    _out("another_cashier_cannot_close_it", not ok and _code(str(r)) == "NO_OPEN_SHIFT", f"ok={ok} {r if not ok else r.get('closing')}")
 
     ok, r = attempt(CA, lambda: P.close_shift(PA, None, 1))
     _out("late_close_preview_works", ok and isinstance(r, dict) and r.get("shift") == shift, r if not ok else f"shift={r.get('shift')} blind={r.get('blind')}")
@@ -260,9 +260,13 @@ def _run():
     target = closing or same
     if target:
         ok, d = write_reason(CA, target)
-        _out("closing_reason_cashier_cannot_write_it_after_submit", not ok, d)
+        _out("closing_reason_cashier_cannot_write_it_after_submit", not ok and "SHIFT_STATE" in d, d)
         ok, d = write_reason(OWNER, target)
         _out("closing_reason_owner_still_writes_it_after_submit", ok, d)
+        AM = make_user("am", ["Accounts Manager"])
+        frappe.db.commit()
+        ok, d = write_reason(AM, target)
+        _out("closing_reason_accounts_manager_still_writes_it_after_submit", ok, d)
         stored = frappe.db.get_value("POS Closing Entry", target, G.REASON_FIELD)
         _out("closing_reason_nothing_stored_by_the_attempts", not (stored or "").startswith("TEST closing reason"), f"stored={_clean(stored, 80)}")
 

@@ -119,12 +119,11 @@ def _run():
     had_owner = OW.owner_account()
     CA = make_user("cash", ["PARIS Cashier"])
     SM = make_user("sm", ["System Manager"])
-    pwd = None
-    if not had_owner:
-        owner = make_user("owner", ROLES_OWNER)
-        pwd = PASSWORDS[owner]
-        frappe.db.commit()
-        set_setting("owner_account", owner)
+    owner = make_user("owner", ROLES_OWNER)          # review: always a TEST owner for the run (the setting is put back at the end)
+    pwd = PASSWORDS[owner]
+    frappe.db.commit()
+    set_setting("owner_account", owner)
+    _info(f"site had an owner: {bool(had_owner)}; a TEST owner is designated for the run")
     frappe.db.commit()
     OWNER = OW.owner_account()
     DT = TU.DT
@@ -179,15 +178,19 @@ def _run():
                 back = frappe.db.get_value(DT, req, ["state", "code", "commit"], as_dict=True)
                 _out("report_recreates_the_row_after_a_restore", bool(back) and back.state == "returned" and back.commit == C2, str(back))
                 _out("recreated_row_is_not_pending_again", TU.pending() == {"request": None}, str(TU.pending()))
+                ok, r = attempt("Administrator", lambda: TU.report({"request": req, "commit": C2, "state": "running", "at": "2026-12-29T10:07:00"}))
+                _out("an_ended_request_does_not_go_back_to_running", not ok and "BAD_STATE" in str(r), str(r))
         else:
-            _info("the site has its own owner: password checks not run")
+            _out("password_checks_ran", False, "no TEST owner password")
         ok, r = attempt(CA, lambda: TU.report({"request": "x1", "commit": "zz", "state": "done"}))
         _out("report_refuses_a_bad_commit", not ok and "BAD_PAYLOAD" in str(r), str(r))
 
-        def hand_insert():
-            frappe.get_doc({"doctype": DT, "kind": "request", "commit": C2, "state": "requested"}).insert()
-        ok, r = attempt(OWNER, hand_insert)
-        _out("nobody_writes_a_request_by_hand", not ok and "UPDATE_READ_ONLY" in str(r), str(r))
+        def hand_insert(ignore=False):
+            return lambda: frappe.get_doc({"doctype": DT, "kind": "request", "commit": C2, "state": "requested"}).insert(ignore_permissions=ignore)
+        ok, r = attempt(OWNER, hand_insert())
+        _out("nobody_writes_a_request_by_hand", not ok, str(r))
+        ok, r = attempt(OWNER, hand_insert(True))
+        _out("nobody_writes_a_request_by_hand_even_past_permissions", not ok and "UPDATE_READ_ONLY" in str(r), str(r))
         _out("not_whitelisted_service_functions", not any(getattr(getattr(TU, f), "__func__", getattr(TU, f)) in frappe.whitelisted for f in ("pending", "set_available", "report", "version")), "")
     finally:
         if had_flag is None:

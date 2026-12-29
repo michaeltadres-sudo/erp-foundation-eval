@@ -15,7 +15,7 @@ NAV = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
 
 def test_old_own_shift_gets_a_close_button():
     assert "SHIFT_OLD_MINE" in POS and 'id="pp-close-old-btn"' in POS
-    assert "sh.user === S.user && oldDay < todayStr()" in POS
+    assert "sh.user === S.user && oldDay < today);" in POS and "S.boot.server_time" in POS
     i = POS.index('"#pp-close-old-btn"')
     assert "openClose()" in POS[i:i + 300]
 
