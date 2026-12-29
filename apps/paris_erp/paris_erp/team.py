@@ -181,7 +181,7 @@ def run_round(kind="morning", force=False):
         ctx = _ctx()
         if not force and _done_today(kind, ctx["today"]):
             return {"skipped": "done"}
-        key = f"{kind}|{ctx['today']}" if kind == "morning" else None
+        key = f"{kind}|{ctx['today']}" if kind == "morning" else f"{kind}|{ctx['as_of']}|{frappe.generate_hash(length=8)}"
         try:
             claim = _insert({"doctype": RUN, "round": kind, "day": ctx["today"], "check_id": "_round", "manager": "", "started": ctx["as_of"],
                              "outcome": "incomplete", "complete": 0, "as_of": ctx["as_of"], "round_key": key})
@@ -391,7 +391,7 @@ def overview():
             status = "cards" if any(c.manager == m["id"] for c in open_rows) else "ok"
         managers.append({"id": m["id"], "name_ar": m["name_ar"], "status": status, "last": str(max((x.ended for x in mine), default="") or ""),
                          "open": sum(1 for c in open_rows if c.manager == m["id"]), "waiting": m.get("waiting")})
-    cards = [_card_out(r) for r in L.rank([dict(r) for r in open_rows], len(open_rows) or 1, per_manager=None)]
+    cards = [_card_out(r) for r in L.rank([frappe._dict(r) for r in open_rows], len(open_rows) or 1, per_manager=None)]
     waiting = [c for c in cards if c["manager"] not in L.LEARNING_MANAGERS]
     closed = frappe.get_all(CARD, filters={"state": "closed"}, fields=CARD_FIELDS, order_by="closed_on desc", limit_page_length=20)
     last_round = frappe.get_all(RUN, filters={"check_id": "_round"}, fields=["day", "ended", "outcome"], order_by="creation desc", limit_page_length=1)
