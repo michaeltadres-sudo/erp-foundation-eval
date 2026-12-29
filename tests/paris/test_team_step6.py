@@ -40,3 +40,16 @@ def test_each_from_its_screens_source():
     cu1 = _fn(CH, "cu1")
     assert '"PARIS Deposit"' in cu1 and '"Open"' in cu1 and "pickup_date" in cu1
     assert "customer_name" not in cu1 and "phone" not in cu1                     # a count, no customer on the card
+
+
+def test_review_1_fixes():
+    fi2 = _fn(CH, "fi2")
+    assert '"company"' in fi2 and 'f"late|{r[\'name\']}"' in fi2 and 'f"diff|{r.name}"' in fi2                    # 1, 2
+    assert ">= 500" in fi2                                                                                       # 6: a cut list is incomplete
+    assert "se.owner" in _fn(CH, "st5")                                                                          # 4: about a person
+    PY = (APP / "team.py").read_text(encoding="utf-8")
+    ov = _fn(PY, "overview")
+    assert 'm.get("learning")' in ov and '"learning"' in _fn(PY, "_card_out")                                    # 3: still «تحت التدريب»
+    assert "LEARNING_MANAGERS" in _fn(PY, "owner_home_card") and "LEARNING_MANAGERS" in ov                       # not counted as waiting for him
+    JS = (APP / "paris_erp/page/paris_team/paris_team.js").read_text(encoding="utf-8")
+    assert "c.learning" in JS and "تحت التدريب" in JS

@@ -241,6 +241,15 @@ def _body(OWNER, OW, T, TC):
             AP._SANCTIONED.discard(id(pod))
         po = pod.name
         frappe.db.sql("update `tabPurchase Order` set `creation` = %s where `name` = %s", (add_days(nowdate(), -3) + " 09:00:00", po))
+    # step 6: a handover sent 3 days ago and not confirmed (FI2), a reservation past its pickup day (CU1)
+    ho = frappe.get_doc({"doctype": "PARIS Cash Handover", "branch": WA, "company": COMPANY, "from_user": U["mgr"], "to_kind": "Owner", "amount": 800,
+                         "status": "Pending", "sent_on": add_days(nowdate(), -3) + " 10:00:00"})
+    ho.name = f"TEST-TEAM-HO-{TAG}"
+    ho.db_insert()
+    dep = frappe.get_doc({"doctype": "PARIS Deposit", "status": "Open", "customer_name": f"TEST TEAM {TAG}", "phone": "0100000000", "branch": WA,
+                          "company": COMPANY, "pickup_date": str(add_days(nowdate(), -2)), "deposit_amount": 100, "total_amount": 400})
+    dep.name = f"TEST-TEAM-DEP-{TAG}"
+    dep.db_insert()
     si = frappe.get_doc({"doctype": "PARIS Sync Issue", "issue_type": "Error", "status": "Open", "pos_profile": PA, "message": f"TEST TEAM {TAG}"})
     si.name = f"TEST-TEAM-SYNC-{TAG}"
     si.db_insert()
@@ -264,6 +273,13 @@ def _body(OWNER, OW, T, TC):
     if po:
         check("an_old_draft_order_makes_a_card", lambda: (len(frappe.get_all("PARIS Team Card", filters={"check_id": "PU4", "state": ["!=", "closed"],
                                                                                                          "evidence": ["like", f"%{po}%"]})) == 1, po))
+    check("a_late_handover_makes_a_card_with_its_company", lambda: (len(mine("FI2")) == 1 and frappe.db.get_value("PARIS Team Card", mine("FI2")[0].name, "company")
+                                                                    == COMPANY, str(mine("FI2"))))
+    cu = mine("CU1")
+    check("a_late_reservation_makes_a_count_card_without_the_customer", lambda: (len(cu) == 1 and f"TEST TEAM {TAG}" not in (frappe.db.get_value(
+        "PARIS Team Card", cu[0].name, "headline") or "") and "0100000000" not in (frappe.db.get_value("PARIS Team Card", cu[0].name, "headline") or ""), str(cu)))
+    check("a_learning_managers_card_is_not_counted_as_waiting_for_him", lambda: (
+        all(c["learning"] for c in as_user(OWNER, lambda: T.overview())["cards"] if c["check_id"] == "CU1"), ""))
     check("an_unusual_case_makes_one_card_per_branch_rule_and_day", lambda: (len(mine("RI1")) == 1 and mine("RI1")[0].severity == "High", str(mine("RI1"))))
     check("open_transfer_suggestions_make_one_card", lambda: (len(frappe.get_all("PARIS Team Card", filters={"check_id": "ST3", "state": ["!=", "closed"]})) == 1, ""))
     # D-072 (review 1 #1): with PARIS backup on, its own record decides (newest successful run within 26 h); with it off, the files
@@ -395,6 +411,8 @@ finally:
     try:
         # the test's own facts leave nothing open for the suites after it (review 1 #5): its cheque, obligation, closing and draft order
         frappe.db.sql("update `tabPARIS Cheque` set `status` = 'Cancelled' where `name` like 'TEST-TEAM-CQ-%%'")
+        frappe.db.sql("update `tabPARIS Cash Handover` set `status` = 'Rejected' where `name` like 'TEST-TEAM-HO-%%'")
+        frappe.db.sql("update `tabPARIS Deposit` set `status` = 'Cancelled' where `name` like 'TEST-TEAM-DEP-%%'")
         frappe.db.sql("update `tabPARIS Obligation` set `status` = 'Cancelled' where `name` like 'TEST-TEAM-OB-%%'")
         frappe.db.sql("update `tabPOS Closing Entry` set `docstatus` = 2, `status` = 'Cancelled' where `name` like 'TEST-TEAM-CL-%%'")
         for n in frappe.get_all("Purchase Order", filters={"docstatus": 0, "paris_auto_po": ["like", "TEST-%"]}, pluck="name"):
