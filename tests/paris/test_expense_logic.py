@@ -186,7 +186,10 @@ def test_expense_doctype():
     for k in ("branch", "category", "amount", "expense_date", "cash_account", "receipt", "note", "status", "journal_entry", "reverse_journal",
               "recorded_by", "approved_by", "approval_kind", "company"):
         assert k in f, k
-    assert f["receipt"]["fieldtype"] == "Attach Image" and f["receipt"].get("reqd")
+    # D-072 (29 Dec, D-145 item 6): the photo is required by the server (_check_receipt: RECEIPT_REQUIRED, runtime receipt_required in F12, unchanged),
+    # not by the form's mandatory flag, so that the owner's amount can let a small expense through without one (test_group_c_expense.py)
+    assert f["receipt"]["fieldtype"] == "Attach Image" and not f["receipt"].get("reqd")
+    assert "RECEIPT_REQUIRED" in (APP / "paris_erp" / "expenses.py").read_text(encoding="utf-8")
     assert not d.get("make_attachments_public")
     for p in d["permissions"]:
         assert not p.get("delete") and not p.get("write") and not p.get("share") and not p.get("export") and not p.get("import"), p

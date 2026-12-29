@@ -30,6 +30,7 @@ def test_the_setting_is_the_owners():
     f = {x["fieldname"]: x for x in _json("paris_erp/doctype/paris_settings/paris_settings.json")["fields"]}
     s = f["expense_no_receipt_below"]
     assert s["fieldtype"] == "Currency" and s.get("permlevel") == 1 and not s.get("default")
+    assert "expense_no_receipt_below" in _json("paris_erp/doctype/paris_settings/paris_settings.json")["field_order"]
     assert '"expense_no_receipt_below"' in LIMITS[LIMITS.index("OWNER_SETTINGS_FIELDS = "):LIMITS.index("OWNER_SETTINGS_FIELDS = ") + 300]
 
 
