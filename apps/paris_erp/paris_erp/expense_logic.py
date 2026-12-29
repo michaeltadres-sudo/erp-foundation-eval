@@ -222,3 +222,19 @@ def receipt_type_ok(url):
 # ---------------------------------------------------------------- messages (queued only, never sent here)
 def owner_message(name, branch, category, amount, recorded_by):
     return (f"PARIS - مصروف فرع ينتظر اعتمادك: {name} - الفرع {branch} - البند {category} - المبلغ {float(amount):,.2f} - سجله {recorded_by}")[:1000]
+
+
+def budget_state(month_total, amount, budget, alert_percent):
+    """D-146 the branch's monthly expense budget. month_total: what the month already holds (posted and waiting), without this expense.
+    'none' no budget (0 or empty); 'over' this expense takes the month past the budget; 'crossed' it takes the month across the owner's alert share
+    for the first time; 'ok' otherwise."""
+    budget = float(budget or 0)
+    if budget <= 0:
+        return "none"
+    before, after = float(month_total or 0), float(month_total or 0) + float(amount or 0)
+    if after > budget + 0.005:
+        return "over"
+    share = budget * max(0, min(100, int(alert_percent or 0))) / 100.0
+    if 0 < share and before < share - 0.005 and after >= share - 0.005:
+        return "crossed"
+    return "ok"

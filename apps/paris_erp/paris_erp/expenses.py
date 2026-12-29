@@ -349,6 +349,13 @@ def after_insert(doc, method=None):
     if _owner_view(doc.recorded_by):
         _post(doc, "Owner", doc.recorded_by)
         return
+    state, bud = _budget_state(doc)               # D-146: the branch's monthly budget
+    if state == "over":                            # past the budget: never approved by itself
+        _notify_owner_budget(doc, bud, over=True)
+        _alert_owner(doc)
+        return
+    if state == "crossed":
+        _notify_owner_budget(doc, bud, over=False)
     cat = frappe.db.get_value(CAT, doc.category, ["auto_approve_limit", "monthly_auto_cap"], as_dict=True) or frappe._dict()
     if cint(doc.no_receipt):          # D-145 item 6: without a photo, never approved by itself
         _alert_owner(doc)
@@ -357,6 +364,29 @@ def after_insert(doc, method=None):
         _post(doc, "Auto", None)
         return
     _alert_owner(doc)
+
+
+def _budget_state(doc):
+    """(state, budget row): the branch's budget row is locked, so two expenses at the same moment each see the other; the month holds the posted
+    and the still waiting expenses (a split while one waits is caught)."""
+    row = frappe.db.sql("""select `name`, `monthly_budget`, `alert_percent` from `tabPARIS Expense Budget` where `branch` = %(b)s for update""",
+                        {"b": doc.branch}, as_dict=True)
+    if not row:
+        return "none", None
+    y, m = L.month_of(getdate(doc.expense_date))
+    start, end = L.month_bounds(y, m)
+    held = flt(frappe.db.sql("""select ifnull(sum(`amount`), 0) from `tabPARIS Branch Expense` where `branch` = %(b)s
+                                and `status` in ('Posted', 'Pending Approval') and `expense_date` between %(s)s and %(e)s and `name` != %(n)s""",
+                             {"b": doc.branch, "s": start, "e": end, "n": doc.name})[0][0])
+    return L.budget_state(held, doc.amount, row[0].monthly_budget, row[0].alert_percent), row[0]
+
+
+def _notify_owner_budget(doc, bud, over):
+    owner_user = _owner_user()
+    if not owner_user:
+        return
+    what = "past the monthly budget, waiting for you" if over else "the monthly budget is nearly used"
+    _notify(owner_user, f"Branch expense budget: {doc.branch} {what} ({flt(doc.amount):,.2f} of {flt(bud.monthly_budget):,.2f})", doc.name)
 
 
 def _month_auto_total(doc):
@@ -663,6 +693,61 @@ def on_update_category(doc, method=None):
         return
     audit_log.log("expense_category_change", CAT, doc.name, reason=ch["reason"],
                   details={"before": {f: v[0] for f, v in ch["changes"].items()}, "after": {f: v[1] for f, v in ch["changes"].items()}})
+
+
+BUD = "PARIS Expense Budget"
+BUD_FIELDS = ("branch", "monthly_budget", "alert_percent")
+
+
+def validate_budget(doc, method=None):
+    """D-146: only the owner sets a branch's budget, with a new reason each time; logged before / after (on_update_budget)."""
+    from paris_erp import limits
+    from paris_erp import reason as RQ
+
+    if _skip():
+        return
+    if not _owner_view(frappe.session.user):
+        limits._refuse_owner(_("Setting a branch's monthly expense budget"))
+    _owner_session("change of a branch expense budget", step_up=True)
+    if L.limit_error(doc.monthly_budget):
+        _refuse("BAD_PAYLOAD", _("The budget must be 0 or more."), frappe.ValidationError)
+    doc.monthly_budget = L.limit_value(doc.monthly_budget)
+    if cint(doc.alert_percent) < 0 or cint(doc.alert_percent) > 100:
+        _refuse("BAD_PAYLOAD", _("The alert share is from 0 to 100."), frappe.ValidationError)
+    if not frappe.db.exists("Warehouse", {"name": doc.branch, "is_group": 0}):
+        _refuse("BAD_PAYLOAD", _("A budget is for one branch (a stock warehouse)."), frappe.ValidationError)
+    before = None if doc.is_new() else doc.get_doc_before_save()
+    changes = {f: [cstr(before.get(f)) if before else "", cstr(doc.get(f))] for f in BUD_FIELDS
+               if before is None or not _same(doc.meta.get_field(f), doc.get(f), before.get(f))}
+    if not changes:
+        return
+    reason = limits._fresh_reason(doc, "reason", before)
+    if not reason:
+        _refuse("LIMIT_REASON_REQUIRED", _("A change of a branch budget is logged; write a new reason."), frappe.ValidationError)
+    RQ.check(reason, 10, _("Branch expense budget"), BUD, doc.name)
+    doc.set_by = frappe.session.user
+    doc.flags.paris_budget_change = {"changes": changes, "reason": reason}
+
+
+def on_update_budget(doc, method=None):
+    from paris_erp import audit_log
+
+    ch = doc.flags.get("paris_budget_change")
+    if ch:
+        audit_log.log("expense_budget", BUD, doc.name, branch=doc.branch, reason=ch["reason"],
+                      details={"before": {f: v[0] for f, v in ch["changes"].items()}, "after": {f: v[1] for f, v in ch["changes"].items()}})
+
+
+def on_trash_budget(doc, method=None):
+    from paris_erp import audit_log
+    from paris_erp import limits
+
+    if frappe.flags.in_uninstall:
+        return
+    if not _owner_view(frappe.session.user):
+        limits._refuse_owner(_("Removing a branch's monthly expense budget"))
+    audit_log.log("expense_budget_removed", BUD, doc.name, branch=doc.branch,
+                  details={"before": {f: cstr(doc.get(f)) for f in BUD_FIELDS}})
 
 
 def on_trash_category(doc, method=None):

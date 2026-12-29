@@ -132,6 +132,7 @@ ENTRIES = [
     # الفلوس
     _e("r_cash", "reports", "m", "www", "paris-cashflow", "توقع الكاش 30 يوم", "هيبقى معاك كام بعد شهر، وأقل يوم إمتى", (O,), module="paris_erp.cashflow"),
     _e("r_exp", "reports", "m", "report", "PARIS Monthly Branch Expenses", "مصروفات الفروع", "كل فرع صرف كام وعلى إيه", (O, M, A)),
+    _e("r_budget", "reports", "m", "doctype", "PARIS Expense Budget", "ميزانية مصروفات الفروع", "كل فرع يصرف لحد كام في الشهر", (O,)),      # D-146
     _e("r_due", "reports", "m", "report", "PARIS Overdue Receivables", "المديونيات المتأخرة", "مين عليه فلوس وبقاله قد إيه", (O, A)),
     _e("r_chq", "reports", "m", "doctype", "PARIS Cheque", "الشيكات المستحقة", "أنهي شيك قرب معاده", (O, M, A)),
     _e("r_obl", "reports", "m", "www", "paris-obligations", "الالتزامات الثابتة", "الإيجار والتأمينات ومعاد كل واحد", (O,), module="paris_erp.obligations"),
