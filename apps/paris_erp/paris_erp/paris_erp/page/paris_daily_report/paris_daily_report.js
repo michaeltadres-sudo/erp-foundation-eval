@@ -64,6 +64,13 @@ frappe.pages["paris-daily-report"].on_page_load = function (wrapper) {
 		const opts = [""].concat(r.allowed_branches || []);
 		if (JSON.stringify(branch.df.options) !== JSON.stringify(opts)) { branch.df.options = opts; branch.refresh(); }
 		if (!r.branches.length) { $body.append("<p>لا يوجد فرع لك.</p>"); return; }
+		// the owner's remark (24 Dec): a day with no sale says so and offers the last day that had one
+		if (r.last_sales_day) {
+			const $n = $(`<div class="frappe-card" style="padding:10px;margin-bottom:12px">${esc("مفيش بيع يوم " + r.day + ". آخر يوم فيه بيع: " + r.last_sales_day)}
+<button class="btn btn-primary btn-xs" style="margin-inline-start:8px">${esc("افتح يوم " + r.last_sales_day)}</button></div>`);
+			$n.find("button").on("click", () => day.set_value(r.last_sales_day));
+			$body.append($n);
+		}
 		if (r.chain) {
 			const c = r.chain;
 			$body.append(card("إجمالي الفروع المعروضة (" + c.branches + ")", table(["البند", "القيمة"], [

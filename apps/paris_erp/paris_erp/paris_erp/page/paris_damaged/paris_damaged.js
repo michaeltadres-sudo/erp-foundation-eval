@@ -8,7 +8,8 @@ frappe.pages["paris-damaged"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: "البضاعة التالفة", single_column: true });
 	const $body = $('<div dir="rtl" style="text-align:right;max-width:760px;margin:auto"></div>').appendTo(page.main);
 	const status = page.add_field({ fieldname: "status", label: "الحالة", fieldtype: "Select",
-		options: ["", "Recorded", "Claimed from supplier", "To sell as defective", "Written off"], change: () => load() });
+		options: [{ label: "كل الحالات", value: "" }, { label: "متسجلة", value: "Recorded" }, { label: "مطالبة من المورد", value: "Claimed from supplier" },
+			{ label: "تتباع كمعيب", value: "To sell as defective" }, { label: "اتشطبت", value: "Written off" }], change: () => load() });
 	page.set_primary_action("تسجيل قطعة تالفة", () => record());
 	page.add_inner_button("التقرير الشهري", () => report());
 	page.add_inner_button("تحديث", () => load());

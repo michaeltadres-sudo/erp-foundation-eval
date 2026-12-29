@@ -142,6 +142,17 @@ def branch_report(branch, day):
     return L.build(branch, day, invoices, items, payments, closings, opens, oos, events, pending, company=company)
 
 
+
+def _last_sales_day(branches, day):
+    """The last day before `day` with a submitted sale (not a return) in these branches only, or None (the owner's remark, 24 Dec)."""
+    profiles = B.profiles_of_branches(list(branches or []))
+    if not profiles:
+        return None
+    v = frappe.db.get_value("Sales Invoice", {"docstatus": 1, "is_return": 0, "pos_profile": ["in", profiles], "posting_date": ["<", day]},
+                            "posting_date", order_by="posting_date desc")
+    return str(v) if v else None
+
+
 @frappe.whitelist(methods=["GET", "POST"])
 def get_daily_report(day: str | None = None, branch: str | None = None):
     """{day, branches: [report per branch], allowed_branches, chain: totals over the branches shown (more than one), is_owner}."""
@@ -156,5 +167,7 @@ def get_daily_report(day: str | None = None, branch: str | None = None):
     except ValueError as exc:
         frappe.throw(_("[BAD_PAYLOAD] {0}").format(exc), title=_("PARIS daily report"))
     reports = [branch_report(b, d) for b in shown]
+    empty = bool(reports) and not any(r.get("sales", {}).get("count") for r in reports)
     return {"day": str(d), "branches": reports, "allowed_branches": allowed,
-            "chain": L.chain_totals(reports) if len(reports) > 1 else None, "is_owner": bool(owner.is_owner(frappe.session.user))}
+            "chain": L.chain_totals(reports) if len(reports) > 1 else None, "is_owner": bool(owner.is_owner(frappe.session.user)),
+            "last_sales_day": _last_sales_day(shown, d) if empty else None}
