@@ -167,10 +167,11 @@ def _run():
         e.flags.ignore_permissions = True
         e.insert()
         return e.name
-    for u, b, k in ((CA, WA, "ca"), (CB, WB, "cb"), (SPU, WA, "sp")):
+    EMP = {}
+    for u, b, k in ((CA, WA, "ca"), (CB, WB, "cb"), (SPU, WA, "sp"), (BMA, WA, "bma")):
         if u:
             try:
-                make_employee(u, b, k)
+                EMP[k] = make_employee(u, b, k)
             except Exception as e:  # noqa: BLE001
                 frappe.db.rollback()
                 _info(f"employee for {k} not made: {_err(e)}")
@@ -210,20 +211,45 @@ def _run():
     ok, r = tries(BMA, lambda: DR.get_daily_report(None, WB))
     _out("bm_daily_report_other_branch_refused", not ok, str(r)[:160])
     ok, r = tries(BMA, lambda: DR.get_daily_report(None, None))
-    _out("bm_daily_report_all_shows_only_his", ok and [b.get("branch") for b in r.get("branches", [])] in ([WA], []), str([b.get("branch") for b in (r.get("branches", []) if ok else [])]))
+    _out("bm_daily_report_all_shows_only_his", ok and [b.get("branch") for b in r.get("branches", [])] == [WA], str([b.get("branch") for b in (r.get("branches", []) if ok else [])]))
     ok, r = tries(BMA, lambda: BR.get_ranking(None, WB))
     _out("bm_ranking_other_branch_refused", not ok, str(r)[:160])
     ok, r = tries(BMA, lambda: BR.get_ranking())
     rows = (r.get("rows") or r.get("branches") or []) if ok and isinstance(r, dict) else []
-    _out("bm_ranking_only_his_card", ok and all((x.get("branch") == WA) for x in rows), f"ok={ok} rows={[x.get('branch') for x in rows]} {str(r)[:120] if not ok else ''}")
+    _out("bm_ranking_only_his_card", ok and [x.get("branch") for x in rows] == [WA], f"ok={ok} rows={[x.get('branch') for x in rows]} {str(r)[:120] if not ok else ''}")
+    from paris_erp import branch_rank_logic as BRL
+    leaked = sorted({k for x in rows for k in x if k in BRL.COST_KEYS or k in ("score", "points")} | ({"chain_summary"} if ok and "chain_summary" in r else set()))
+    _out("bm_ranking_card_has_no_cost_score_or_points", ok and bool(rows) and not leaked, f"leaked={leaked}")
     ok, r = tries(BMA, lambda: DM.list_lots(None, WB))
     _out("bm_damaged_other_branch_refused", not ok, str(r)[:160])
     ok, r = tries(BMA, lambda: DM.list_lots(None, WA))
     _out("bm_damaged_own_branch", ok, str(r)[:160] if not ok else "")
+    _out("bm_damaged_no_values", ok and not r.get("values_shown"), f"values_shown={r.get('values_shown') if ok else r}")
+    ok, r = tries(BMA, lambda: DM.monthly_report())
+    _out("bm_damaged_month_report_only_his", ok and r.get("branches") == [WA], str(r.get("branches") if ok else r)[:160])
+    ok, r = tries(BMA, lambda: DM.record("TEST-NONE", 1, WB, "TEST D143 a damaged piece of the other branch", ""))
+    _out("bm_damaged_record_other_branch_refused", not ok and ("NOT_YOUR_BRANCH" in r or "PermissionError" in r), str(r)[:160])
     ok, r = tries(BMA, lambda: AT.month_sheet(None, WB))
     _out("bm_attendance_other_branch_refused", not ok, str(r)[:160])
+    ok, r = tries(BMA, lambda: AT.month_sheet(None, WA))
+    _out("bm_attendance_own_branch", ok and all(x.get("branch") == WA for x in r.get("rows", [])) and (not EMP.get("ca") or EMP["ca"] in [x.get("employee") for x in r.get("rows", [])]),
+         str([(x.get("employee"), x.get("branch")) for x in r.get("rows", [])] if ok else r)[:200])
+    today = frappe.utils.nowdate()
+    for key in ("cb", "bma"):
+        if EMP.get(key):
+            ok, r = tries(BMA, lambda: AT.correct_day(EMP[key], today, f"{today} 09:00:00", f"{today} 17:00:00", "TEST D143 correcting a day out of his reach"))
+            _out(f"bm_attendance_correct_day_{'other_branch' if key == 'cb' else 'his_own'}_refused", not ok, str(r)[:160])
+    ok, r = tries(BMA, lambda: AT.set_branch_shift(WB, "09:00", "17:00", reason="TEST D143 changing another branch's shift"))
+    _out("bm_attendance_other_branch_shift_refused", not ok, str(r)[:160])
     ok, r = tries(BMA, lambda: MC.checklist())
     _out("bm_month_close_opens", ok, str(r)[:160] if not ok else "")
+    _out("bm_month_close_no_other_branch_row", ok and WB not in str(r), "WB named" if ok and WB in str(r) else "")
+    ok, r = tries(BMA, lambda: MC.close_month(frappe.utils.nowdate()[:7], COMPANY))
+    _out("bm_month_close_close_refused", not ok, str(r)[:160])
+    # the accountant: the three pages answer (his reach stays chain-wide until the owner answers, D-143 open question)
+    for name, fn in (("damaged", lambda: DM.list_lots()), ("month_close", lambda: MC.checklist()), ("attendance", lambda: AT.month_sheet(None, None))):
+        ok, r = tries(ACC, fn)
+        _out(f"ACC_{name}_opens", ok, str(r)[:160] if not ok else "")
 
     for key in ("CA", "SPU"):
         user = PEOPLE[key]
@@ -234,7 +260,12 @@ def _run():
             ok, r = tries(user, fn)
             _out(f"{key}_{name}_refused", not ok, str(r)[:140] if ok else "")
         ok, r = tries(user, lambda: AT.my_status())
-        _out(f"{key}_own_attendance_opens", ok and (r.get("branch") in (WA, None)), str(r)[:160])
+        ek = "ca" if key == "CA" else "sp"
+        _out(f"{key}_own_attendance_opens", ok and (r.get("branch") == WA if EMP.get(ek) else r.get("branch") in (WA, None)), str(r)[:160])
+        if EMP.get(ek):
+            ok, r = tries(user, lambda: AT.month_sheet(None, None))
+            got = [x.get("employee") for x in r.get("rows", [])] if ok else r
+            _out(f"{key}_attendance_sheet_only_his_row", ok and got == [EMP[ek]], str(got)[:200])
 
 try:
     run()

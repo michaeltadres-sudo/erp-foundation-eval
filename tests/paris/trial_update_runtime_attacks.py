@@ -142,6 +142,23 @@ def _run():
         _out("nothing_pending_at_first", TU.pending() == {"request": None}, str(TU.pending()))
 
         TU.set_available({"installed": C1, "candidate": C2, "state": "ready", "code": "OK", "notes": "<script>x</script> new receipt", "checked_at": "2026-12-29T10:00:00"})
+        # review (29 Dec): times without a zone are UTC, whatever the site's zone; checked under a fixed zone so a UTC site proves it too
+        import datetime as _dd
+        from zoneinfo import ZoneInfo as _Z
+        from frappe.utils import get_system_timezone as _gst
+        zone = _gst()
+        st = frappe.db.get_value(DT, {"kind": "status"}, "finished_at")
+        want = _dd.datetime(2026, 12, 29, 10, 0, tzinfo=_dd.timezone.utc).astimezone(_Z(zone)).replace(tzinfo=None)
+        _out("checked_at_without_zone_is_read_as_utc", frappe.utils.get_datetime(st) == want, f"stored={st} want={want} zone={zone}")
+        real = TU.get_system_timezone
+        try:
+            TU.get_system_timezone = lambda: "Africa/Cairo"
+            a, b = TU._dt("2026-12-29T10:05:00"), TU._dt("2026-12-29T10:05:00+00:00")
+            c, d = TU._dt("2026-07-01T10:00:00Z"), TU._utc("2026-12-29 12:05:00.123456")
+            _out("dt_under_cairo_winter_and_summer", a == b == _dd.datetime(2026, 12, 29, 12, 5) and c == _dd.datetime(2026, 7, 1, 10, 0, tzinfo=_dd.timezone.utc).astimezone(_Z("Africa/Cairo")).replace(tzinfo=None)
+                 and d == "2026-12-29T10:05:00+00:00", f"a={a} b={b} c={c} d={d}")
+        finally:
+            TU.get_system_timezone = real
         ok, r = attempt(OWNER, lambda: TU.status())
         _out("owner_sees_the_ready_version", ok and r.get("candidate") == C2 and r.get("candidate_state") == "ready" and r.get("installed") == C1, str(r)[:200])
         if pwd:
@@ -184,7 +201,9 @@ def _run():
                 frappe.db.sql(f"delete from `tab{DT}` where name = %s", (req,))      # a restored backup from before the press
                 frappe.db.commit()
                 TU.report({"request": req, "commit": C2, "state": "returned", "code": "INSTALL_FAILED_RETURNED", "detail": "x", "at": "2026-12-29T10:06:00", "installed": C1})
-                back = frappe.db.get_value(DT, req, ["state", "code", "commit"], as_dict=True)
+                back = frappe.db.get_value(DT, req, ["state", "code", "commit", "requested_at"], as_dict=True)
+                wantr = _dd.datetime(2026, 12, 29, 10, 6, tzinfo=_dd.timezone.utc).astimezone(_Z(zone)).replace(tzinfo=None)
+                _out("recreated_row_requested_at_is_the_utc_time", bool(back) and frappe.utils.get_datetime(back.requested_at) == wantr, f"{back and back.requested_at} want={wantr}")
                 _out("report_recreates_the_row_after_a_restore", bool(back) and back.state == "returned" and back.commit == C2, str(back))
                 _out("recreated_row_is_not_pending_again", TU.pending() == {"request": None}, str(TU.pending()))
                 ok, r = attempt("Administrator", lambda: TU.report({"request": req, "commit": C2, "state": "running", "at": "2026-12-29T10:07:00"}))

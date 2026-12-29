@@ -122,7 +122,7 @@ def test_no_sidebar_link_to_a_page_the_screen_closes(ws):
 def test_the_manager_sees_his_pages_and_not_the_others():
     pages = {t for k, t in _kept(PARIS_SIDEBAR, _keep((L.MANAGER,))) if k == "Page"}
     # D-072 (29 Dec 2026): the owner opened these pages (D-143, 25 Dec): branch manager daily report, damaged, month close, ranking card,
-    # attendance; accountant damaged, month close, attendance; cashier and salesperson attendance. Still pinned exactly.
+    # attendance; accountant damaged, month close, attendance; cashier and salesperson attendance. The rest is unchanged.
     assert {"paris-pos", "paris-cash-handover", "paris-home", "paris-damaged", "paris-month-close", "paris-daily-report", "paris-branch-rank",
             "paris-attendance"} <= pages
     for p in ("paris-campaigns", "paris-morning-summary"):
@@ -205,7 +205,7 @@ def test_hide_rules_for_the_desk_links_outside_the_sidebar():
     closed = [p for p in ALL_PAGES if not L.page_allowed((L.MANAGER,), p)]
     r = L.hide_rules((L.MANAGER,), closed, ["Accounting", "Stock", "Home"], {"paris-attendance", "sales-invoice", "stock"})
     # D-072 (29 Dec 2026): the owner opened these pages (D-143, 25 Dec): branch manager daily report, damaged, month close, ranking card,
-    # attendance; accountant damaged, month close, attendance; cashier and salesperson attendance. Still pinned exactly.
+    # attendance; accountant damaged, month close, attendance; cashier and salesperson attendance. The rest is unchanged.
     for p in ("desktop", "search", "notifications", "profile", "dashboard-view", "paris-campaigns", "paris-morning-summary"):
         assert p in r["pages"], p
     assert not {"paris-damaged", "paris-month-close", "paris-daily-report", "paris-branch-rank"} & set(r["pages"])
@@ -307,7 +307,7 @@ def test_the_desk_links_the_screen_closes_are_recognised():
     closed = [p for p in ALL_PAGES if not L.page_allowed((L.MANAGER,), p)]
     rules = L.hide_rules((L.MANAGER,), closed, ["Accounting", "Stock", "Selling"], {"paris-attendance", "sales-invoice"})
     # D-072 (29 Dec 2026): the owner opened these pages (D-143, 25 Dec): branch manager daily report, damaged, month close, ranking card,
-    # attendance; accountant damaged, month close, attendance; cashier and salesperson attendance. Still pinned exactly.
+    # attendance; accountant damaged, month close, attendance; cashier and salesperson attendance. The rest is unchanged.
     for h in ("/desk/search", "/desk/notifications", "/desk/profile", "/desk/paris-erp/paris-campaigns", "/desk/paris-erp/paris-morning-summary",
               "/desk/accounts/dashboard-view/Accounts", "/desk/accounts/accounting", "/desk/stock", "/app/selling", "/banking", "/banking/x",
               "https://shop.test/desk/profile", "/desk/query-report/Profit%20and%20Loss%20Statement", "/desk/accounts/query-report/Balance%20Sheet"):
