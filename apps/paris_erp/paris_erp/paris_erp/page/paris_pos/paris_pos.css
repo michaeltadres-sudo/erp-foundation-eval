@@ -72,8 +72,8 @@
 
 /* scan box and the list of models */
 .pp-searchbox { position: relative; padding: 8px 8px 0; }
-.pp-searchbox input { width: 100%; font-size: 18px; padding: 10px; padding-left: 56px; }
-.pp-cam { position: absolute; left: 14px; top: 13px; width: 44px; height: 36px; border: 0; border-radius: 6px; background: var(--control-bg, #eef0f2); color: inherit; z-index: 2; }
+#pp-root .pp-searchbox input { width: 100%; font-size: 18px; padding: 10px; padding-left: 56px; }
+.pp-cam { position: absolute; left: 12px; top: 12px; width: 44px; height: 36px; display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: var(--control-bg, #eef0f2); color: inherit; z-index: 2; }
 #pp-results { position: absolute; inset-inline: 8px; top: 54px; z-index: 20; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; max-height: 420px; overflow-y: auto; box-shadow: 0 8px 24px rgba(0,0,0,.12); display: none; }
 #pp-results.open { display: block; }
 .pp-result { display: grid; grid-template-columns: 1.4fr 1fr 70px 80px; gap: 6px; width: 100%; padding: 8px; border: none; border-bottom: 1px solid #f1f5f9; background: #fff; text-align: right; }
@@ -330,3 +330,4 @@
 /* D-145 item 8: sales not sent from this device (the reminder on an offline sale's window, the red line after two hours) */
 #pp-root .pp-unsent-note { margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: #fff4e5; color: #8a4b00; font-weight: 600; }
 #pp-root .pp-unsent-old { margin: 0 0 6px; padding: 8px 12px; background: #c62828; color: #fff; font-weight: 700; border-radius: 6px; }
+.pp-camsm { min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }

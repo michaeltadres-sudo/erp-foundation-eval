@@ -864,6 +864,8 @@ ${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` :
 		S.root.appendChild(m);
 		m.addEventListener("click", (e) => {
 			if (e.target.dataset && e.target.dataset.close === id) closeModal(id);
+			// the camera in the return and exchange windows (they cover the main screen's button); a scan fills their boxes (onScan)
+			if (e.target.closest && e.target.closest("[data-cam]")) camScan();
 		});
 		const leave = m.querySelector(".pp-leave");
 		if (leave)
@@ -1487,25 +1489,70 @@ ${
 	// every text the cashier sees is Arabic (trial remark 25 Dec), and a phone without https or a camera gets a clear line
 	function camScan() {
 		if (!window.isSecureContext || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
-			return showMsg("ERROR", "الكاميرا محتاجة الموقع يفتح بأمان (https) وموبايل فيه كاميرا. استخدم البحث أو جهاز الباركود.");
+			return toast("الكاميرا محتاجة الموقع يفتح بأمان (https) وموبايل فيه كاميرا. استخدم البحث أو جهاز الباركود.", "err");
 		}
-		if (!(frappe.ui && frappe.ui.Scanner)) return showMsg("ERROR", "مسح الكاميرا مش متاح في النسخة دي من البرنامج.");
+		if (!(frappe.ui && frappe.ui.Scanner)) return toast("الكاميرا مش متاحة في النسخة دي من البرنامج.", "err");
+		if (S.cam) {
+			S.cam.dialog.show();            // one scanner: showing it again starts the camera again (on_page_show)
+			return;
+		}
 		const AR = { "Keep scanner open after scan": "خلي الكاميرا مفتوحة لقطعة كمان", Zoom: "تكبير", "Toggle Flash": "الفلاش" };
+		const arabic = ($area) => {
+			if (!$area) return;
+			$area.find("span, button, label").each(function () {
+				const k = ($(this).text() || "").trim();
+				if (AR[k] && !$(this).children().length) $(this).text(AR[k]);
+				const ti = $(this).attr("title");
+				if (ti && AR[ti]) $(this).attr("title", AR[ti]);
+			});
+		};
 		class PosScanner extends frappe.ui.Scanner {
+			// the camera is drawn twice the window's width (the middle shows): the reading box gets twice the pixels for a long 1D code,
+			// which Frappe's 250 px square never fits on a phone
+			prepare_scan_area() {
+				super.prepare_scan_area();
+				this.$scan_area.css({ overflow: "hidden", direction: "ltr" });
+				this.$camera_area.css({ width: "200%", marginLeft: "-50%" });
+			}
+			start_scan() {
+				if (!window.Html5Qrcode) return this.show_error("NO_LIBRARY");
+				const F = window.Html5QrcodeSupportedFormats || {};
+				const formats = ["CODE_128", "EAN_13", "EAN_8", "UPC_A", "UPC_E", "CODE_39", "ITF", "QR_CODE"].map((k) => F[k]).filter((v) => v !== undefined);
+				if (!this.handler) {
+					this.handler = new window.Html5Qrcode(this.scan_area_id, {
+						formatsToSupport: formats.length ? formats : undefined,
+						experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+						verbose: false,
+					});
+				}
+				this.stop_requested = false;
+				this.handler
+					.start({ facingMode: "environment" }, { fps: 10, qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.max(80, Math.floor(h * 0.45)) }) },
+						(text, result) => this.on_scan_success(text, result), () => {})
+					.then(() => {
+						this.is_alive = true;
+						if (this.stop_requested) return this.stop_scan();
+						this.setup_enhancements();
+					})
+					.catch((err) => {
+						this.is_alive = false;
+						this.show_error(err);
+					});
+			}
 			show_error(err) {
-				const denied = err && err.name === "NotAllowedError";
-				const t = denied ? "الموبايل رفض فتح الكاميرا. افتح إذن الكاميرا للموقع من إعدادات المتصفح وجرب تاني." : "الكاميرا مافتحتش. جرب تاني أو استخدم البحث.";
+				const raw = String((err && (err.name || err.message)) || err || "");
+				const t = raw === "NO_LIBRARY" ? "الكاميرا محتاجة نت أول مرة عشان تتحمل. استخدم البحث أو جهاز الباركود."
+					: /NotAllowedError|Permission/i.test(raw) ? "الموبايل رفض فتح الكاميرا. افتح إذن الكاميرا للموقع من إعدادات المتصفح وجرب تاني."
+					: "الكاميرا مافتحتش. جرب تاني أو استخدم البحث.";
 				if (this.$scan_area) this.$scan_area.html(`<div class="scanner-error text-muted" dir="rtl">${frappe.utils.escape_html(t)}</div>`);
 			}
 			setup_enhancements() {
 				super.setup_enhancements();
-				if (!this.$scan_area) return;
-				this.$scan_area.find("span, button").each(function () {
-					const k = ($(this).text() || "").trim();
-					if (AR[k]) $(this).text(AR[k]);
-					const ti = $(this).attr("title");
-					if (ti && AR[ti]) $(this).attr("title", AR[ti]);
-				});
+				arabic(this.$scan_area);
+			}
+			render_torch_button(retries) {
+				super.render_torch_button(retries);
+				arabic(this.$scan_area);
 			}
 		}
 		S.cam = new PosScanner({
@@ -2685,7 +2732,7 @@ ${
 		const m = modal(
 			"pp-ret",
 			"مرتجع",
-			`<div class="pp-retfind"><input id="pp-ret-inv" placeholder="رقم الفاتورة"><input id="pp-ret-date" type="date"><input id="pp-ret-phone" placeholder="موبايل (اختياري)" inputmode="tel"><button class="pp-btn pp-primary" id="pp-ret-find">بحث</button></div>
+			`<div class="pp-retfind"><input id="pp-ret-inv" placeholder="رقم الفاتورة"><button class="pp-btn pp-camsm" data-cam="1" type="button" title="امسح بالكاميرا" aria-label="امسح بالكاميرا"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg></button><input id="pp-ret-date" type="date"><input id="pp-ret-phone" placeholder="موبايل (اختياري)" inputmode="tel"><button class="pp-btn pp-primary" id="pp-ret-find">بحث</button></div>
 <div class="pp-retfind"><input id="pp-ret-approval" placeholder="رقم موافقة المدير (فاتورة من فرع آخر)"><button class="pp-btn" id="pp-ret-load">تحميل بالموافقة</button></div>
 <div id="pp-ret-list" class="pp-list"></div><div id="pp-ret-lines"></div>
 <div id="pp-ret-error" class="pp-err pp-hidden"></div><div id="pp-ret-result"></div>
@@ -2911,10 +2958,10 @@ ${x.lines
 			"pp-exch",
 			"استبدال",
 			`<div class="pp-muted">القطع الجديدة هي الفاتورة الحالية (${fmt(cartTotals(c).payable)}). اكتب أو امسح رقم الفاتورة الأصلية ثم اختر القطع اللي راجعة.</div>
-<div class="pp-retfind"><input id="pp-ex-inv" placeholder="رقم الفاتورة الأصلية"><button class="pp-btn pp-primary" id="pp-ex-load">تحميل</button></div>
+<div class="pp-retfind"><input id="pp-ex-inv" placeholder="رقم الفاتورة الأصلية"><button class="pp-btn pp-camsm" data-cam="1" type="button" title="امسح بالكاميرا" aria-label="امسح بالكاميرا"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg></button><button class="pp-btn pp-primary" id="pp-ex-load">تحميل</button></div>
 <div id="pp-ex-lines"></div>
 <div id="pp-ex-off" class="pp-hidden"><div class="pp-warnbox">بدون إنترنت: امسح كود كل قطعة راجعة. القطع الجديدة لازم تكون بنفس السعر أو أغلى، والفرق يتدفع. لا يُصرف أي مبلغ من الدرج.</div>
-<div class="pp-retfind"><input id="pp-ex-code" placeholder="كود القطعة الراجعة"><input id="pp-ex-qty" inputmode="numeric" value="1"><button class="pp-btn" id="pp-ex-add">إضافة</button></div><div id="pp-ex-offlist"></div></div>
+<div class="pp-retfind"><input id="pp-ex-code" placeholder="كود القطعة الراجعة"><button class="pp-btn pp-camsm" data-cam="1" type="button" title="امسح بالكاميرا" aria-label="امسح بالكاميرا"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg></button><input id="pp-ex-qty" inputmode="numeric" value="1"><button class="pp-btn" id="pp-ex-add">إضافة</button></div><div id="pp-ex-offlist"></div></div>
 <div id="pp-ex-sum"></div>
 <div id="pp-ex-error" class="pp-err pp-hidden"></div><div id="pp-ex-result"></div>
 <div class="pp-actions"><button class="pp-btn" data-close="pp-exch">إغلاق</button><button class="pp-btn pp-primary" id="pp-ex-confirm" disabled>تأكيد الاستبدال</button></div>`,
