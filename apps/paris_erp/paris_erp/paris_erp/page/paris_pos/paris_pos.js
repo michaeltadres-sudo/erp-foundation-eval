@@ -500,6 +500,54 @@ ${bc ? `<div class="rc-bcwrap">${bc}<div class="rc-bcnum">${esc(barcodeText(rc.i
 ${policy ? `<div class="rc-policy">${esc(policy).replace(/\n/g, "<br>")}</div>` : ""}
 ${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` : ""}`;
 	}
+	// phone selling step 2: the same copy as rows for a picture drawn on the phone (receiptHtml's content, in its order)
+	function receiptRows(rc) {
+		const sp = spPlacement((rc.lines || []).map((l) => l.sp));
+		const cust = rc.customer || {};
+		const sums = rc.sums || {};
+		const rs = rc.receipt || {};
+		const out = [];
+		const center = (text, size, bold) => text && out.push({ kind: "center", text: String(text), size: size || 22, bold: !!bold });
+		const pair = (a, b, bold) => out.push({ kind: "pair", a: String(a), b: String(b), bold: !!bold });
+		const small = (text) => text && out.push({ kind: "text", text: String(text), size: 18 });
+		center("PARIS", 40, true);
+		center(rc.shop, 22);
+		center(rc.kindLabel, 26, true);
+		center(rc.number, 20);
+		center([rc.date, rc.cashier].filter(Boolean).join(" — "), 20);
+		if (cust.name || cust.phone) small(["العميل: " + (cust.name || ""), cust.phone || ""].join(" ").trim());
+		if (cust.address) small(cust.address);
+		out.push({ kind: "line" });
+		(rc.lines || []).forEach((l) => {
+			const price = Number(l.price) !== Number(l.unit) ? `${fmt(l.price)} ← ` : "";
+			pair(`${l.title}${l.back ? " (مرتجع)" : ""}`, `${fmt(l.qty)}×${price}${fmt(l.unit)} = ${fmt(r2(Number(l.unit) * Number(l.qty)))}`);
+			if (l.discText) small(l.discText);
+			if (l.note) small(l.note);
+			if (sp.perLine && l.sp) small("البيّاع: " + l.sp);
+		});
+		out.push({ kind: "line" });
+		if (sums.list != null && (sums.lineDisc || sums.invDisc || sums.rounding)) pair("قبل الخصم", fmt(sums.list));
+		if (sums.lineDisc) pair("خصم القطع", "-" + fmt(sums.lineDisc));
+		if (sums.invDisc) pair("خصم الفاتورة" + (rc.invPct ? " " + fmt(rc.invPct) + "%" : ""), "-" + fmt(sums.invDisc));
+		if (sums.rounding) pair("تقريب", (sums.rounding > 0 ? "+" : "-") + fmt(Math.abs(sums.rounding)));
+		pair(rc.totalLabel || "الإجمالي", fmt(rc.total), true);
+		(rc.extra || []).forEach((x) => pair(x[0], fmt(x[1])));
+		(rc.payments || []).forEach((x) => pair(x.label, fmt(x.amount)));
+		if (rc.change) pair("الباقي للعميل", fmt(rc.change));
+		if (rc.unpaid) pair("المتبقي آجل على العميل", fmt(rc.unpaid));
+		if (sp.once) small("البيّاع: " + sp.once);
+		if (rc.note) small(rc.note);
+		if (rc.invoice) out.push({ kind: "barcode", text: barcodeText(rc.invoice) });
+		center("شكرًا لزيارتكم", 22);
+		String(rs.policy == null ? "" : rs.policy).trim().split("\n").forEach((t) => small(t.trim()));
+		const legal = legalParts(rc.legal);
+		if (legal.length) small(legal.join(" — "));
+		return out;
+	}
+	// the picture's width in dots: the paper's (80 mm = 576, 58 mm = 384 at 203 dpi, what small receipt printers print)
+	function receiptPictureWidth(rs) {
+		return String((rs || {}).width) === "58" ? 384 : 576;
+	}
 	// D-145 item 8: the sales still on this device. A time the till saved ("YYYY-MM-DD HH:MM:SS", device time); a bad one never counts as
 	// overdue. overdue = waiting `hours` or more.
 	function unsentState(queue, nowMs, hours) {
@@ -2641,6 +2689,7 @@ ${
 <div class="pp-donegrid"><div>الإجمالي<b>${fmt(rc.total)}</b></div><div>الباقي للعميل<b id="pp-done-change">${fmt(rc.change)}</b></div><div>آجل<b>${fmt(rc.unpaid)}</b></div></div>
 <div class="pp-actions">
   <button class="pp-btn pp-big" id="pp-done-print">طباعة</button>
+  <button class="pp-btn pp-big" id="pp-done-share">إرسال صورة</button>
   <button class="pp-btn pp-big" id="pp-done-view" aria-expanded="false">عرض نسخة العميل</button>
   <button class="pp-btn pp-big" id="pp-done-whatsapp" ${rc.invoice && rc.customer_phone ? "" : "disabled"} title="${
 				rc.invoice ? (rc.customer_phone ? "" : "لا يوجد موبايل") : "تُرسل بعد المزامنة إذا اخترت واتساب عند الدفع"
@@ -2666,6 +2715,7 @@ ${
 			e.currentTarget.setAttribute("aria-expanded", open ? "true" : "false");
 		});
 		m.querySelector("#pp-done-print").addEventListener("click", () => printReceipt(rc));
+		m.querySelector("#pp-done-share").addEventListener("click", () => shareReceipt(rc));
 		m.querySelector("#pp-done-new").addEventListener("click", () => {
 			newInvoice();
 			document.getElementById("pp-search").blur();
@@ -2718,6 +2768,118 @@ ${
 				setTimeout(() => document.body.classList.remove("pp-printing"), 500);
 			}
 		});
+	}
+
+	// the copy as a picture, drawn on the phone (no library, works offline): black on white, right to left
+	function drawReceipt(rc) {
+		const W = receiptPictureWidth(rc.receipt);
+		const rows = receiptRows(rc);
+		const pad = 16;
+		const font = (size, bold) => `${bold ? "bold " : ""}${size}px Tahoma, Arial, sans-serif`;
+		const cv = document.createElement("canvas");
+		const ctx = cv.getContext("2d");
+		const wrap = (text, size, bold, width) => {
+			ctx.font = font(size, bold);
+			const words = String(text).split(" ");
+			const lines = [];
+			let cur = "";
+			words.forEach((w) => {
+				const t = cur ? cur + " " + w : w;
+				if (ctx.measureText(t).width > width && cur) {
+					lines.push(cur);
+					cur = w;
+				} else cur = t;
+			});
+			if (cur) lines.push(cur);
+			return lines;
+		};
+		// measure, then draw
+		const plan = [];
+		let h = pad;
+		rows.forEach((r) => {
+			if (r.kind === "line") {
+				plan.push({ r, y: h });
+				h += 14;
+			} else if (r.kind === "barcode") {
+				plan.push({ r, y: h });
+				h += 110;
+			} else if (r.kind === "pair") {
+				const size = r.bold ? 26 : 22;
+				const right = wrap(r.a, size, r.bold, W * 0.58 - pad);
+				plan.push({ r, y: h, right, size });
+				h += right.length * (size + 8);
+			} else {
+				const lines = wrap(r.text, r.size, r.bold, W - 2 * pad);
+				plan.push({ r, y: h, lines });
+				h += lines.length * (r.size + 8);
+			}
+		});
+		cv.width = W;
+		cv.height = h + pad;
+		ctx.fillStyle = "#fff";
+		ctx.fillRect(0, 0, cv.width, cv.height);
+		ctx.fillStyle = "#000";
+		ctx.textBaseline = "top";
+		ctx.direction = "rtl";
+		plan.forEach((p) => {
+			const r = p.r;
+			if (r.kind === "line") {
+				ctx.fillRect(pad, p.y + 6, W - 2 * pad, 2);
+			} else if (r.kind === "barcode") {
+				const c = code128(r.text);
+				if (!c) return;
+				const mods = c.widths.split("").reduce((a, n) => a + Number(n), 0);
+				const m = Math.max(1, Math.floor((W - 2 * pad - 20) / mods));
+				let x = Math.floor((W - mods * m) / 2);
+				c.widths.split("").forEach((n, i) => {
+					if (i % 2 === 0) ctx.fillRect(x, p.y + 4, Number(n) * m, 72);
+					x += Number(n) * m;
+				});
+				ctx.font = font(18);
+				ctx.textAlign = "center";
+				ctx.fillText(r.text, W / 2, p.y + 82);
+			} else if (r.kind === "pair") {
+				ctx.font = font(p.size, r.bold);
+				ctx.textAlign = "right";
+				p.right.forEach((t, i) => ctx.fillText(t, W - pad, p.y + i * (p.size + 8)));
+				ctx.textAlign = "left";
+				ctx.direction = "ltr";
+				ctx.fillText(r.b, pad, p.y);
+				ctx.direction = "rtl";
+			} else {
+				ctx.font = font(r.size, r.bold);
+				ctx.textAlign = r.kind === "center" ? "center" : "right";
+				p.lines.forEach((t, i) => ctx.fillText(t, r.kind === "center" ? W / 2 : W - pad, p.y + i * (r.size + 8)));
+			}
+		});
+		return cv;
+	}
+	// the cashier sends the picture with the phone's own share sheet (WhatsApp to the customer, or the printer's app); nothing is sent by us
+	async function shareReceipt(rc) {
+		const cv = drawReceipt(rc);
+		const blob = await new Promise((resolve) => cv.toBlob(resolve, "image/png"));
+		if (!blob) return toast("الصورة ماتعملتش. اطبع الورقة بدلها.", "err");
+		const name = "paris-" + String(rc.number || rc.invoice || "receipt").replace(/[^A-Za-z0-9-]/g, "") + ".png";
+		const file = new File([blob], name, { type: "image/png" });
+		if (navigator.canShare && navigator.canShare({ files: [file] })) {
+			try {
+				await navigator.share({ files: [file], title: "فاتورة PARIS" });
+			} catch (e) {
+				if (!e || e.name !== "AbortError") toast("الإرسال ماتمش. جرب تاني.", "err");
+			}
+			return;
+		}
+		// a phone or computer that cannot share files: the picture is saved
+		const a = document.createElement("a");
+		a.href = URL.createObjectURL(blob);
+		a.download = name;
+		document.body.appendChild(a);
+		a.click();
+		setTimeout(() => {
+			URL.revokeObjectURL(a.href);
+			a.remove();
+		}, 1500);
+		toast("الصورة اتحفظت على الجهاز", "ok");
 	}
 
 	// ------------------------------------------------------------------ returns
@@ -2860,7 +3022,7 @@ ${x.lines
 						.join(" + ");
 					out.innerHTML = `<div class="pp-okbox">تم المرتجع <b>${esc(r.return_invoice)}</b> — رد ${refunds || "0"}${
 						r.loyalty_points_back ? ` — نقاط ولاء رجعت: ${fmt(r.loyalty_points_back)}` : ""
-					}</div><button class="pp-btn" id="pp-ret-print">طباعة نسخة العميل</button>`;
+					}</div><button class="pp-btn" id="pp-ret-print">طباعة نسخة العميل</button><button class="pp-btn" id="pp-ret-share">إرسال صورة</button>`;
 					// the customer's copy of the return (the same paper, with the legal line)
 					const rrc = {
 						kind: "return",
@@ -2884,6 +3046,7 @@ ${x.lines
 					};
 					keepReceipt(rrc);
 					out.querySelector("#pp-ret-print").addEventListener("click", () => printReceipt(rrc));
+					out.querySelector("#pp-ret-share").addEventListener("click", () => shareReceipt(rrc));
 					st.inv.lines.forEach((l) => {
 						const back = lines.find((x) => x.row === l.row);
 						const it = back && S.items.get(l.item_code);
@@ -3175,8 +3338,9 @@ ${x.lines
 			res.paid_in > 0 ? ` — الفرق المدفوع ${fmt(res.paid_in)}` : ""
 		}${res.cash_back > 0 ? ` — رُد نقدي ${fmt(res.cash_back)}` : ""}${
 			res.store_credit_card ? ` — رصيد العميل في المحل: <b>${fmt(res.store_credit_balance)}</b> (كود ${esc(res.store_credit_card)})` : ""
-		}</div><button class="pp-btn" id="pp-ex-print">طباعة نسخة العميل</button>`;
+		}</div><button class="pp-btn" id="pp-ex-print">طباعة نسخة العميل</button><button class="pp-btn" id="pp-ex-share">إرسال صورة</button>`;
 		out.querySelector("#pp-ex-print").addEventListener("click", () => printReceipt(xrc));
+		out.querySelector("#pp-ex-share").addEventListener("click", () => shareReceipt(xrc));
 	}
 
 	// ------------------------------------------------------------------ cash in / out (reasons are a fixed list, owner decision 3)
@@ -3869,6 +4033,14 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			item: (c) => S.items.get(c) || null,
 			queueAll: () => DB.qAll(),
 			activeCart: () => cart(),
+			// the browser check (U18h) draws a copy and reads the picture's size and colours, the way the share sheet gets it
+			receiptPicture: (rc) => {
+				const cv = drawReceipt(rc);
+				const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+				let dark = 0;
+				for (let i = 0; i < d.length; i += 4) if (d[i] < 100) dark += 1;
+				return { width: cv.width, height: cv.height, dark };
+			},
 			pay: () => S.pay,
 			markPendingForRetry,
 			syncNow,
