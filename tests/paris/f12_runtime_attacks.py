@@ -580,6 +580,50 @@ def run():
                 print(f"INFO f12 cleanup rule {n}: {_err(e)}", flush=True)
         frappe.db.commit()
         set_no_receipt(None)
+    # ---------------------------------------------------------------- D-146: the branch's monthly expense budget
+    budget = None
+    try:
+        def set_budget(v, alert=80, reason=None):
+            def go():
+                name = frappe.db.get_value("PARIS Expense Budget", {"branch": wb})
+                d = frappe.get_doc("PARIS Expense Budget", name) if name else frappe.new_doc("PARIS Expense Budget")
+                d.update({"branch": wb, "monthly_budget": v, "alert_percent": alert, "reason": reason or f"TEST F12 {TAG} the monthly budget of this branch {secrets.token_hex(2)}"})
+                d.save() if name else d.insert()
+                return d.name
+            return as_user(OWNER, go)
+        check("non_owner_cannot_set_a_budget", lambda: as_user(U["sysmgr"], lambda: refused(lambda: frappe.get_doc(
+            {"doctype": "PARIS Expense Budget", "branch": wb, "monthly_budget": 1, "reason": f"TEST F12 {TAG} attack budget"}).insert(), "OWNER_ONLY")))
+        spent = flt(frappe.db.sql("""select ifnull(sum(amount), 0) from `tabPARIS Branch Expense` where branch = %s and status in ('Posted', 'Pending Approval')
+                                     and expense_date between %s and %s""", (wb, str(TODAY)[:8] + "01", str(TODAY)))[0][0])
+        u = max(100, int(spent / 5) + 1)          # the amounts scale with what the month already holds: e1 stays under the 80% share, e2 crosses it
+        BUD = make_category(OWNER, "BUD", 10 * u, 0, EXP2)
+        budget = set_budget(spent + 3 * u)
+        frappe.db.commit()
+        logged = frappe.get_all("PARIS Audit Log", filters={"event": "expense_budget", "reference_name": budget}, limit=1)
+        check("the_budget_is_logged", lambda: (bool(logged), str(logged)))
+        e1 = rec(U["mgr_b"], branch=wb, category=BUD, amount=u)
+        frappe.db.commit()
+        check("under_the_budget_it_goes_on_as_before", lambda: (e1["status"] == "Posted", str(e1)))
+        e2 = rec(U["mgr_b"], branch=wb, category=BUD, amount=round(1.5 * u))
+        frappe.db.commit()
+        told = frappe.get_all("Notification Log", filters={"for_user": OWNER, "subject": ["like", "%budget%"], "document_name": e2["name"]}, limit=1)
+        check("crossing_the_alert_share_tells_the_owner_and_goes_on", lambda: (e2["status"] == "Posted" and bool(told), f"{e2} {told}"))
+        e3 = rec(U["mgr_b"], branch=wb, category=BUD, amount=u)
+        frappe.db.commit()
+        check("past_the_budget_it_waits_for_the_owner", lambda: (e3["status"] == "Pending Approval" and not e3.get("journal_entry"), str(e3)))
+        e4 = rec(U["mgr_b"], branch=wb, category=BUD, amount=10)
+        frappe.db.commit()
+        check("a_waiting_one_counts_so_a_small_split_also_waits", lambda: (e4["status"] == "Pending Approval", str(e4)))
+        set_budget(0)
+        frappe.db.commit()
+        e5 = rec(U["mgr_b"], branch=wb, category=BUD, amount=10)
+        frappe.db.commit()
+        check("a_budget_of_zero_is_no_budget", lambda: (e5["status"] == "Posted", str(e5)))
+        check("only_the_owner_deletes_a_budget", lambda: as_user(U["sysmgr"], lambda: refused(lambda: frappe.delete_doc("PARIS Expense Budget", budget))))
+    finally:
+        if budget and frappe.db.exists("PARIS Expense Budget", budget):
+            as_user(OWNER, lambda: frappe.delete_doc("PARIS Expense Budget", budget))
+            frappe.db.commit()
     # ---------------------------------------------------------------- D-036: a non-owner System Manager with an owner designated
     had_owner = OW.owner_account()
     try:
