@@ -226,6 +226,18 @@ def _body(OWNER, OW, T, TC):
     # the owner's screen and his actions
     ov = as_user(OWNER, lambda: T.overview())
     check("the_owner_sees_the_cards_ranked", lambda: (ov["needs_you"] >= 4 and any(c["check_id"] == "ST1" for c in ov["cards"]) and len(ov["managers"]) == 11, str(ov)[:200]))
+    # step 2 (the phone screen): reading changes nothing (A9), the evidence is our own links, the home badge counts the same cards
+    ev_n = frappe.db.count("PARIS Team Card Event")
+    mod = {c["name"]: frappe.db.get_value("PARIS Team Card", c["name"], "modified") for c in ov["cards"]}
+    ov2 = as_user(OWNER, lambda: T.overview())
+    check("reading_the_screen_changes_nothing", lambda: (frappe.db.count("PARIS Team Card Event") == ev_n and all(
+        frappe.db.get_value("PARIS Team Card", n, "modified") == m for n, m in mod.items()) and all(c["state"] == "new" for c in ov2["cards"]), ""))
+    links = [e for c in ov2["cards"] for e in c.get("evidence", [])]
+    check("the_evidence_is_our_own_links", lambda: (bool(links) and all(e["url"].startswith("/app/") and "//" not in e["url"][1:] for e in links), str(links[:3])))
+    hc = as_user(OWNER, lambda: T.owner_home_card())
+    check("the_home_badge_counts_the_screens_cards", lambda: (hc["n"] == ov2["needs_you"] and hc["urgent"] == ov2["urgent"] and "amount" not in hc, str(hc)))
+    check("the_home_shows_the_badge", lambda: (as_user(OWNER, lambda: __import__("paris_erp.owner_home", fromlist=["build"]).build()).get("team", {}).get("n")
+                                                == ov2["needs_you"], ""))
     check("a_manager_not_built_says_so", lambda: (next(m for m in ov["managers"] if m["id"] == "production")["status"] == "waiting", ""))
     c_st = mine("ST1")[0].name
     for a in ("dismiss", "snooze", "wrong", "close"):
@@ -287,6 +299,7 @@ def _body(OWNER, OW, T, TC):
     for who in ("sysmgr", "mgr", "cashier"):
         check(f"{who}_reads_no_card", lambda who=who: (not as_user(U[who], lambda: frappe.get_list("PARIS Team Card", pluck="name"))
                                                       and not as_user(U[who], lambda: frappe.get_list("PARIS Team Run", pluck="name")), ""))
+        check(f"{who}_gets_no_home_badge", lambda who=who: refused(lambda: as_user(U[who], lambda: T.owner_home_card()), "OWNER_ONLY"))
         check(f"{who}_gets_no_overview", lambda who=who: refused(lambda: as_user(U[who], lambda: T.overview()), "OWNER_ONLY"))
         check(f"{who}_cannot_act", lambda who=who: refused(lambda: as_user(U[who], lambda: T.act(c_ex, "close", "seen", "TEST closing it now"))))
     check("a_card_by_hand_is_refused", lambda: raises(lambda: frappe.get_doc({"doctype": "PARIS Team Card", "check_id": "EX1", "headline": "x",
