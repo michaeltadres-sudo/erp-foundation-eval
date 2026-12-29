@@ -71,6 +71,7 @@ def _dt(v):
             t = t.replace(tzinfo=datetime.timezone.utc)
         return t.astimezone(ZoneInfo(get_system_timezone())).replace(tzinfo=None, microsecond=0)
     except Exception:  # noqa: BLE001
+        frappe.logger("paris_erp").warning(f"trial_update: unreadable time {cstr(v)[:40]!r}, read as now")       # review: not silent
         return now_datetime()
 
 
