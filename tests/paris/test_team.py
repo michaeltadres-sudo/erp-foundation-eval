@@ -99,7 +99,7 @@ def test_review_1_fixes():
     assert "team_started_on" in vs and "before" in vs and ("get_single_value" in vs or "_setting(" in vs)     # 3: never moved by hand
     ex1 = _fn(CH, "ex1")
     assert '!= "ok"' in ex1 and "LIMIT" in ex1                                    # 4: any source not read fully is incomplete
-    assert "snooze_until" in ov and "_wake_snoozed(" in _fn(PY, "run_round")                              # 5: a snooze hides the card until its end
+    assert "_visible(" in ov and "snooze_until" in _fn(PY, "_visible") and "_wake_snoozed(" in _fn(PY, "run_round")                              # 5: a snooze hides the card until its end
     rr = _fn(PY, "run_round")
     assert "round_key" in rr and "IntegrityError" in rr and rr.index("frappe.db.commit()") < rr.index("_done_today(")   # 7: one round a day
     run = _dt("paris_team_run")
@@ -114,3 +114,15 @@ def test_review_1_the_runtime_designates_an_owner():
     assert "OW.owner_account = lambda" in rt and "if OW.owner_account():" not in rt
     for route in ("frappe.client.get_list", "frappe.desk.reportview.get", "frappe.desk.reportview.export_query"):
         assert route in rt, route
+
+
+def test_review_2_fixes():
+    act = _fn(PY, "act")
+    assert '"muted_on"' in act                                                     # 1: a mute counts from when he muted it
+    assert "muted_on" in _fn(PY, "_close_gone")
+    rr = _fn(PY, "run_round")
+    assert 'all(r["complete"] and r["outcome"] in ("ok", "cards") for r in results)' in rr     # 2: the round row says what really ran
+    assert "QueryDeadlockError" in _fn(PY, "_run_check")                          # 3: a deadlock ends the round (the job retries it)
+    assert "pymysql" not in PY and "except frappe.UniqueValidationError" in rr     # 4
+    f = {x["fieldname"] for x in _dt("paris_team_card")["fields"]}
+    assert "muted_on" in f
