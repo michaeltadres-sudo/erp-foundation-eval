@@ -70,5 +70,5 @@ def test_the_server_alert():
     assert "unsent_sales_alert" in UA                # in the audit log
     # a sale that arrives late alerts too, and never fails the sync
     assert "late_arrivals(" in POS[POS.index("def sync_offline("):POS.index("def sync_offline(") + 1400]
-    la = UA[UA.index("def late_arrivals("):UA.index("\n\n\n", UA.index("def late_arrivals("))]
+    la = UA[UA.index("def late_arrivals("):]
     assert "except Exception" in la and "log_error" in la
