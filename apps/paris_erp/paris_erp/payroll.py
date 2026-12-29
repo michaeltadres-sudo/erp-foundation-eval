@@ -98,7 +98,8 @@ def validate_rate(doc, method=None):
     if flt(doc.monthly_salary) < 0:
         _refuse("BAD_PAYLOAD", _("A salary is 0 or more."), frappe.ValidationError)
     frappe.db.sql("select `name` from `tabEmployee` where `name` = %s for update", (doc.employee,))      # one salary per month (review 1 #12)
-    if frappe.db.exists(RATE, {"employee": doc.employee, "from_month": doc.from_month, "name": ["!=", doc.name or ""]}):
+    if frappe.db.sql(f"select `name` from `tab{RATE}` where `employee` = %s and `from_month` = %s and `name` != %s for update",
+                     (doc.employee, doc.from_month, doc.name or "")):
         _refuse("DUPLICATE", _("This employee already has a salary from that month: change that one."), frappe.ValidationError)
     before = None if doc.is_new() else doc.get_doc_before_save()
     reason = limits._fresh_reason(doc, "reason", before)
@@ -310,15 +311,20 @@ def monthly_sheet(month: str):
     # who left before the month starts is off the sheet unless the month still pays him something (review 1 #11)
     gone = {e for e, x in info.items() if x.status != "Active" and x.relieving_date and str(x.relieving_date) < start}
     emps = {e for e in emps if e not in gone or e in pieces or e in adj or e in adv}
+    # review 2 #2: who left before the month (or is marked Left with no date) gets no salary for it, even when a return or an advance
+    # keeps him on the sheet; a leaver in the month is flagged for the owner (no pro-rating: his decision)
+    left = gone | {e for e, x in info.items() if x.status == "Left" and not x.relieving_date}
+    leaving = {e for e, x in info.items() if x.relieving_date and start <= str(x.relieving_date) <= end}
     names = {e: x.employee_name for e, x in info.items()}
     rows = []
     for e in sorted(emps, key=lambda e: names.get(e) or e):
         c = L.held_split(comm.get(e, 0.0), held)
-        sal = L.salary_for(rates.get(e, []), mon)
+        sal = 0.0 if e in left else L.salary_for(rates.get(e, []), mon)
         b, p = (adj.get(e) or {}).get("Bonus", 0.0), (adj.get(e) or {}).get("Penalty", 0.0)
         rows.append({"employee": e, "employee_name": names.get(e) or e, "branch": _emp_branch(e), "salary": sal, "pieces": L.whole(pieces.get(e, 0.0)),
                      "commission_gross": c["gross"], "commission_held": c["held"], "commission_paid": c["paid"], "bonuses": b, "penalties": p,
-                     "advance": adv.get(e, 0.0), "net": L.net_row(sal, c["paid"], b, p, adv.get(e, 0.0)), "no_commission_rule": e in emp_norule})
+                     "advance": adv.get(e, 0.0), "net": L.net_row(sal, c["paid"], b, p, adv.get(e, 0.0)), "no_commission_rule": e in emp_norule,
+                     "left": e in left, "leaves_this_month": e in leaving})
     for name, s in sorted(sp_only.items()):
         c = L.held_split(s["due"], held)
         rows.append({"employee": None, "employee_name": s["name"], "branch": s["branch"], "salary": 0.0, "pieces": L.whole(s["pieces"]), "commission_gross": c["gross"],

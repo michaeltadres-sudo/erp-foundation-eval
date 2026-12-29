@@ -176,7 +176,7 @@ def test_review_2_fixes():
     assert "def on_doctype_update(" in rp and "add_unique" in rp and '"employee", "from_month"' in rp
     v = PY[PY.index("def validate_rate("):]
     v = v[:v.index("\n\n\n")]
-    assert "`tabPARIS Pay Rate`" in v and v.count("for update") >= 2
+    assert "`tab{RATE}`" in v and v.count("for update") >= 2
     # 2: who left before the month gets no salary for it, whatever else is on his row
     sh = PY[PY.index("def monthly_sheet("):]
     sh = sh[:sh.index("\n\n\n")]

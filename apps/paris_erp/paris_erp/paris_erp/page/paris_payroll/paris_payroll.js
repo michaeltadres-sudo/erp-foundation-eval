@@ -40,7 +40,7 @@ frappe.pages["paris-payroll"].on_page_load = function (wrapper) {
 	async function loadPending() {
 		let rows;
 		try {
-			rows = await frappe.xcall("paris_erp.payroll.pending_adjustments", {}, "GET");
+			rows = await frappe.xcall("paris_erp.payroll.pending_adjustments", {}, "GET", { silent: true });
 		} catch (e) {
 			$pending.empty();
 			return;
@@ -80,15 +80,23 @@ frappe.pages["paris-payroll"].on_page_load = function (wrapper) {
 		const args = { month: month.get_value() || "" };
 		let r;
 		try {
-			r = await frappe.xcall("paris_erp.payroll.monthly_sheet", args, "GET");
+			r = await frappe.xcall("paris_erp.payroll.monthly_sheet", args, "GET", { silent: true });
 		} catch (e) {
 			$body.html(`<div class="text-muted" style="padding:20px">${esc("الكشف ده للمالك والمحاسب بس، أو الشهر مش صح (سنة-شهر). مدير الفرع يقدر يسجّل مكافأة أو خصم لموظفين فرعه من الزرار فوق.")}</div>`);
 			return;
 		}
 		const L = r.labels || {};
+		const note = (x) => {
+			const n = [];
+			if (x.no_commission_rule) n.push("مالوش قاعدة عمولة في شاشة البياعين، فعمولته صفر");
+			if (x.left) n.push("ساب الشغل قبل الشهر ده، فمالوش مرتب فيه");
+			if (x.leaves_this_month) n.push("ساب الشغل في الشهر ده: المرتب كامل في الكشف، القرار عندك");
+			if (!x.employee) n.push("بياع مالوش ملف موظف");
+			return n.map((t) => `<div class="small" style="color:var(--orange-600)">${esc(t)}</div>`).join("");
+		};
 		const cols = ["employee_name", "salary", "commission_paid", "commission_held", "bonuses", "penalties", "advance", "net"];
 		const head = cols.map((c) => `<th>${esc(L[c] || c)}</th>`).join("");
-		const rows = r.rows.map((x) => "<tr>" + cols.map((c) => `<td>${c === "employee_name" ? esc(x[c]) + `<div class="text-muted small">${esc(x.branch || "")}</div>` : num(x[c])}</td>`).join("") + "</tr>").join("");
+		const rows = r.rows.map((x) => "<tr>" + cols.map((c) => `<td>${c === "employee_name" ? esc(x[c]) + `<div class="text-muted small">${esc(x.branch || "")}</div>` + note(x) : num(x[c])}</td>`).join("") + "</tr>").join("");
 		$body.get(0).innerHTML = `<div class="text-muted small" style="margin-bottom:8px">${esc("العمولة من قاعدة كل بياع في شاشة البياعين، ومحجوز منها " + r.commission_held_percent + "% للمرتجع لآخر الموسم. الكشف بيحسب بس، الصرف عندك.")}</div>
 <div style="overflow-x:auto"><table class="table table-condensed"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody>
 <tfoot><tr><th>${esc("الإجمالي")}</th>${cols.slice(1).map((c) => `<th>${num(r.totals[c])}</th>`).join("")}</tr></tfoot></table></div>`;
