@@ -151,8 +151,14 @@ def _run():
     for u, w in ((KA, WA), (KB, WB)):
         as_user(OWNER, lambda u=u, w=w: frappe.get_doc({"doctype": "PARIS Stock Keeper", "user": u, "warehouse": w}).insert(ignore_permissions=True))
     group = frappe.get_all("Item Group", filters={"is_group": 0}, pluck="name", limit=1)[0]
+    season = {}
+    if frappe.db.exists("DocType", "PARIS Season"):          # D-072: F1 (D-079) every purchase line carries a season, copied from the piece, as a real one does
+        if not frappe.db.exists("PARIS Season", "Summer 2097"):
+            frappe.get_doc({"doctype": "PARIS Season", "season_type": "Summer", "year": 2097, "season_name": "Summer 2097", "enabled": 1,
+                            "start_date": str(add_days(nowdate(), -60)), "end_date": str(add_days(nowdate(), 300))}).insert(ignore_permissions=True)
+        season = {"paris_season": "Summer 2097"}
     item = frappe.get_doc({"doctype": "Item", "item_code": f"TEST-GRCV-{TAG}", "item_name": f"TEST GRCV piece {TAG}", "item_group": group, "stock_uom": "Nos",
-                           "is_stock_item": 1}).insert(ignore_permissions=True).name
+                           "is_stock_item": 1, **season}).insert(ignore_permissions=True).name
     sgroup = frappe.get_all("Supplier Group", filters={"is_group": 0}, pluck="name", limit=1)
     supplier = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"TEST GRCV supplier {TAG}", **({"supplier_group": sgroup[0]} if sgroup else {})}).insert(
         ignore_permissions=True).name
