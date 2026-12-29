@@ -120,7 +120,10 @@ def test_58mm_paper_in_print():
     f = _fn("fillReceipt")
     assert "rc-58" in f and "receipt" in f
     p = _fn("printReceipt")
-    assert "pp-page-size" in p and "58mm" in p
+    # D-072 (29 Dec, group D review finding 12): the @page rule moved into setPageSize(), shared with the paper list of unsent sales
+    assert "setPageSize()" in p
+    sp = _fn("setPageSize")
+    assert "pp-page-size" in sp and "58mm" in sp
 
 
 def test_the_screen_and_the_paper_get_the_receipt_settings():

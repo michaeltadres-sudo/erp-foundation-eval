@@ -170,13 +170,13 @@ def _run():
     uid = f"unst-{TAG}"
     ok, r = attempt(CA, lambda: UA.late_arrivals([{"client_uuid": uid, "pos_profile": PA, "offline_created_at": late}],
                                                  [{"client_uuid": uid, "status": "created", "invoice": "X"}]))
-    _out("a_sale_that_arrived_late_alerts", ok and bool(notes(OWNER, "late")) and bool(notes(BMA, "late")), f"{r} {notes(OWNER, 'late')}")
+    _out("a_sale_that_arrived_late_alerts", ok and bool(notes(OWNER, "متأخر")) and bool(notes(BMA, "متأخر")), f"{r} {notes(OWNER, 'متأخر')}")
     uid2 = f"unst2-{TAG}"
     ok, r = attempt(CA, lambda: UA.late_arrivals([{"client_uuid": uid2, "pos_profile": PA, "offline_created_at": late},
                                                   {"client_uuid": uid2, "pos_profile": PB, "offline_created_at": late}],
                                                  [{"client_uuid": uid2, "status": "created"}, {"client_uuid": uid2, "status": "duplicate"}]))
-    _out("a_late_sale_never_alerts_a_till_he_does_not_work_on", ok and not notes(CB, "late") and
-         not frappe.get_all("PARIS Audit Log", filters={"event": "unsent_sales_alert", "reference_name": PB}, limit=1), f"{r} {notes(CB, 'late')}")
+    _out("a_late_sale_never_alerts_a_till_he_does_not_work_on", ok and not notes(CB, "متأخر") and
+         not frappe.get_all("PARIS Audit Log", filters={"event": "unsent_sales_alert", "reference_name": PB}, limit=1), f"{r} {notes(CB, 'متأخر')}")
     ok, r = attempt(CA, lambda: UA.late_arrivals([None, {"client_uuid": 5}], "not a list"))
     _out("a_broken_batch_never_fails_the_sync", ok, str(r)[:160])
     ok, r = attempt(CA, lambda: UA.late_arrivals([{"client_uuid": "y", "pos_profile": PA, "offline_created_at": young}],

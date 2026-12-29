@@ -59,7 +59,7 @@ def test_the_screen_reminds_and_warns():
 
 
 def test_the_server_alert():
-    assert "@frappe.whitelist(methods=[\"POST\"])\ndef report(" in UA
+    assert "@frappe.whitelist(methods=[\"POST\"])\n@rate_limit(" in UA and "\ndef report(" in UA
     assert "HOURS = 2" in UA
     r = UA[UA.index("def report("):UA.index("\n\n\n", UA.index("def report("))]
     assert "allowed_profiles(" in r                 # only a till of his own profile reports
@@ -69,7 +69,8 @@ def test_the_server_alert():
     assert "manages_branch(" in UA and "owner_account(" in UA
     assert "unsent_sales_alert" in UA                # in the audit log
     # a sale that arrives late alerts too, and never fails the sync
-    assert "late_arrivals(" in POS[POS.index("def sync_offline("):POS.index("def sync_offline(") + 1400]
+    assert "paris_erp.unsent_alert.late_job" in POS[POS.index("def sync_offline("):POS.index("def sync_offline(") + 1600]
+    assert "late_arrivals(" in UA[UA.index("def late_job("):]
     la = UA[UA.index("def late_arrivals("):]
     assert "except Exception" in la and "log_error" in la
 
