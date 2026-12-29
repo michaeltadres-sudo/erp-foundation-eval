@@ -127,7 +127,10 @@ def test_58mm_paper_in_print():
 
 
 def test_the_screen_and_the_paper_get_the_receipt_settings():
-    assert "receipt: (S.boot && S.boot.receipt) || {}" in _fn("fillReceipt")
+    # D-072 (29 Dec, the receipt picture's review): fillReceipt takes the settings through paperRc, which the shared picture uses too; the
+    # same three settings, now in one place for the paper and the picture
+    f = _fn("fillReceipt")
+    assert "receipt: (S.boot && S.boot.receipt) || {}" in f or ("paperRc(rc)" in f and "receipt: (S.boot && S.boot.receipt) || {}" in _fn("paperRc"))
     assert "receipt: (S.boot && S.boot.receipt) || {}" in _fn("showDone")
 
 
