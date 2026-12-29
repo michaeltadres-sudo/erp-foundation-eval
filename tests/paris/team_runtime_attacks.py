@@ -378,9 +378,17 @@ def _body(OWNER, OW, T, TC):
     frappe.db.commit()
     check("the_morning_round_runs_once_a_day", lambda: (again.get("skipped") == "done" and frappe.db.count("PARIS Team Run", {"round": "morning",
                                                         "day": frappe.utils.getdate(), "check_id": "_round"}) == 1, f"{morning.get('state')} {again}"))
+    def _no_card(user):
+        seen = []
+        for dt in ("PARIS Team Card", "PARIS Team Run"):
+            try:
+                seen += as_user(user, lambda dt=dt: frappe.get_list(dt, pluck="name"))
+            except frappe.PermissionError:
+                pass                            # refused outright: nothing read
+        return (not seen, str(seen[:3]))
     for who in ("sysmgr", "mgr", "cashier"):
-        check(f"{who}_reads_no_card", lambda who=who: (not as_user(U[who], lambda: frappe.get_list("PARIS Team Card", pluck="name"))
-                                                      and not as_user(U[who], lambda: frappe.get_list("PARIS Team Run", pluck="name")), ""))
+        # D-072 (CI 52624335499): the desk may answer an empty list or refuse outright; both mean no card is read
+        check(f"{who}_reads_no_card", lambda who=who: _no_card(U[who]))
         check(f"{who}_gets_no_home_badge", lambda who=who: refused(lambda: as_user(U[who], lambda: T.owner_home_card()), "OWNER_ONLY"))
         check(f"{who}_gets_no_overview", lambda who=who: refused(lambda: as_user(U[who], lambda: T.overview()), "OWNER_ONLY"))
         check(f"{who}_cannot_act", lambda who=who: refused(lambda: as_user(U[who], lambda: T.act(c_ex, "close", "seen", "TEST closing it now"))))
@@ -396,7 +404,7 @@ def _body(OWNER, OW, T, TC):
               lambda path=path, fd=fd: refused(lambda: T.refuse_request("Administrator", path, fd), "COMPANY_FIGURES"))
     check("the_owner_passes_the_route", lambda: (T.refuse_request(OWNER, "/api/method/paris_erp.team.overview", {}) is None, ""))
     check("a_d036_system_manager_cannot_overview", lambda: refused(lambda: as_user("Administrator", lambda: T.overview()), "OWNER_ONLY"))
-    check("the_morning_time_is_checked", lambda: raises(lambda: T.validate_settings(frappe._dict(get=lambda k: "06:00" if k == "team_round_time" else 0)), "BAD_PAYLOAD"))
+    check("the_morning_time_is_checked", lambda: raises(lambda: T.validate_settings(frappe._dict(get=lambda k: "06:00" if k == "team_round_time" else 0, get_doc_before_save=lambda: None)), "BAD_PAYLOAD"))
     check("nothing_is_sent", lambda: ((frappe.db.count("PARIS WhatsApp Message") if frappe.db.exists("DocType", "PARIS WhatsApp Message") else 0) == wa_, ""))
     _info(json.dumps({"cards": frappe.db.count("PARIS Team Card", {"branch": WA})}))
 

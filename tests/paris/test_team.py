@@ -142,3 +142,10 @@ def test_ci_52613577460_fixes():
     # a round he asks for has its own key: Frappe stores an empty Data as "", so two "now" rounds with no key were one unique value
     rr = _fn(PY, "run_round")
     assert 'key = f"{kind}|{ctx[\'today\']}" if kind == "morning" else f"{kind}|{ctx[\'as_of\']}|{frappe.generate_hash(length=8)}"' in rr
+
+
+def test_ci_52624335499_a_closed_standing_card_frees_its_key_as_null():
+    # every closed standing card gave up its open_key; written through set_value the empty key collided on the unique index, so a second
+    # close (and the check around it) failed with IntegrityError: the key is now set to NULL in SQL
+    cl = _fn(PY, "_close")
+    assert "set `open_key` = NULL" in cl and '"open_key"' not in cl.split("_set(")[1].split(")")[0]
