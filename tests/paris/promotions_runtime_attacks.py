@@ -262,7 +262,9 @@ def _run():
     ch = PROMO.changed_codes(prof, before_any)
     check("a_till_reading_since_before_sees_the_promoted_items_again", lambda: (I1 in ch and I2 in ch and IF not in ch, str(sorted(ch))[:200]))
     got = as_user(U["sysmgr"], lambda: frappe.client.get("PARIS Promotion", PJ))
-    check("nobody_reads_the_fixed_list_or_the_floor_note", lambda: ("eligible" not in got and "under_floor_note" not in got, str(sorted(got))[:200]))
+    # as_dict() keeps every field's key with no value for a field he may not read (second review, finding 3)
+    check("nobody_reads_the_fixed_list_or_the_floor_note", lambda: (not got.get("eligible") and not got.get("under_floor_note"),
+                                                                    f"{bool(got.get('eligible'))} {bool(got.get('under_floor_note'))}"))
     PJ2 = promo(OWNER, percent=35, items=[{"item_code": I1}])
     frappe.db.commit()
     by2 = {r["item_code"]: r for r in as_user(U["cashier"], lambda: P.bootstrap(PA))["items"]}

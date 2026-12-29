@@ -163,3 +163,19 @@ def test_a_desk_draft_priced_by_a_promotion_is_not_a_discount():
     ds = (APP / "discounts.py").read_text(encoding="utf-8")
     m = ds[ds.index("def measure("):]
     assert "paris_promotion" in m[:m.index("\n\n\n")] if "\n\n\n" in m else "paris_promotion" in m
+
+
+def test_the_till_reads_its_prices_again_when_an_offer_changed():
+    # second review 29 Dec (finding 2): the till says it in Arabic, reads the prices again and reprices the cart, then the cashier confirms again
+    js = (APP / "paris_erp/page/paris_pos/paris_pos.js").read_text(encoding="utf-8")
+    assert "PROMO_PRICE_CHANGED:" in js
+    pay = js[js.index("async function doPay("):js.index("async function afterSale(")]
+    assert 'e.code === "PROMO_PRICE_CHANGED"' in pay and "repriceCarts(" in pay
+    rp = js[js.index("async function repriceCarts("):]
+    assert "loadBootstrap(true)" in rp[:800] and "l.price = " in rp[:800]
+
+
+def test_the_list_uses_todays_price_row():
+    # second review (finding 5): the floor at save is tested on the price valid today, as the till prices
+    e = PR[PR.index("def _eligible("):]
+    assert "valid_from" in e[:e.index("\n\n\n")] and "valid_upto" in e[:e.index("\n\n\n")]

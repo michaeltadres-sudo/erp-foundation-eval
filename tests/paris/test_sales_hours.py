@@ -68,3 +68,9 @@ def test_an_offline_sale_counts_at_the_hour_it_was_made():
     # review 29 Dec (D-146, finding 11): a synced offline sale's posting time is the sync time; its own hour is paris_offline_created_at
     g = SH[SH.index("def get_sales_by_hour("):]
     assert "paris_offline_created_at" in g and "coalesce(" in g
+
+
+def test_an_offline_sale_counts_on_the_day_it_was_made():
+    # second review 29 Dec (finding 6): the day too, not only the hour, and the range is on that day
+    g = SH[SH.index("def get_sales_by_hour("):]
+    assert "date(coalesce(paris_offline_created_at" in g

@@ -77,3 +77,16 @@ def test_a_budget_is_never_deleted():
     t = EXP[EXP.index("def on_trash_budget("):]
     t = t[:t.index("\n\n\n")]
     assert "EXPENSE_LOCKED" in t
+
+
+def test_two_branches_recording_at_once_do_not_block_each_other():
+    # second review 29 Dec (finding 1): the locking reads use the branch index and the branch is locked before the row is inserted, so two
+    # recordings of one branch wait in turn and two branches never wait on each other's rows (no deadlock)
+    import json as _json
+    meta = _json.loads((APP / "paris_erp/doctype/paris_branch_expense/paris_branch_expense.json").read_text(encoding="utf-8"))
+    f = {x["fieldname"]: x for x in meta["fields"]}
+    assert f["branch"].get("search_index") == 1 and f["expense_date"].get("search_index") == 1
+    v = EXP[EXP.index("def _lock_branch("):]
+    v = v[:v.index("\n\n\n")]
+    assert "`tabWarehouse`" in v and "for update" in v
+    assert "_lock_branch(" in EXP[:EXP.index("def after_insert(")]

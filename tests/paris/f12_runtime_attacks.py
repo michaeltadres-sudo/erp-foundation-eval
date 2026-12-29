@@ -632,8 +632,11 @@ def run():
             set_budget(0)                      # no budget again (a budget row is never deleted: review 29 Dec, finding 12)
             frappe.db.commit()
         for n in bud_rules:
-            as_user(OWNER, lambda n=n: frappe.delete_doc("PARIS Permission Rule", n, ignore_permissions=True))
-            frappe.db.commit()
+            try:
+                as_user(OWNER, lambda n=n: frappe.delete_doc("PARIS Permission Rule", n, ignore_permissions=True))
+                frappe.db.commit()
+            except Exception as e:  # noqa: BLE001
+                _info(f"rule {n} not removed: {_err(e)}")
     # ---------------------------------------------------------------- D-036: a non-owner System Manager with an owner designated
     had_owner = OW.owner_account()
     try:
