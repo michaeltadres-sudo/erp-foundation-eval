@@ -90,12 +90,13 @@ ${r.groups
 				},
 				{ fieldname: "branch", fieldtype: "Select", label: "في", options: [{ label: "كل الفروع", value: "" }].concat(branches) },
 				{ fieldname: "duration", fieldtype: "Select", label: "لمدة", options: DUR.map(([v, l]) => ({ label: l, value: v })), default: "none" },
-				{ fieldname: "date", fieldtype: "Date", label: "لحد يوم", depends_on: "eval:doc.duration=='date'" },
+				{ fieldname: "date", fieldtype: "Date", label: "لحد يوم", depends_on: "eval:doc.duration=='date'", mandatory_depends_on: "eval:doc.duration=='date'" },
 				{ fieldname: "reason", fieldtype: "Small Text", label: "السبب", reqd: 1 },
 			],
 			primary_action_label: "كمّل",
 			primary_action(v) {
 				const duration = v.duration === "date" ? v.date : v.duration;
+				if (!duration) return frappe.msgprint(esc("اختار المدة، ولو «لحد يوم معيّن» اختار اليوم."));
 				const after = v.decision === "Default" ? SAY[a.default] + " (" + "زي وظيفته" + ")" : SAY[v.decision];
 				frappe.confirm(
 					`<div dir="rtl">${esc(who.full_name)} — ${esc(a.label)}<br>${esc("قبل:")} ${esc(SAY[a.now])}<br>${esc("بعد:")} ${esc(after)}${

@@ -11,6 +11,11 @@ MODULES = ("advances", "anomaly", "approvals", "attendance", "auto_po", "bank_re
            "obligations", "online_orders", "overdue", "reconcile", "sales_team", "season_pack_logic", "shortage_claim_logic", "size_curve",
            "statement_logic", "stocktake", "supplier_score", "supplier_watch", "transfer_suggest")
 
+# review 29 Dec (group D, finding 2): actions whose default is the person's own roles (the exchange check passes them: everyone at the till);
+# actions no rule can change (the owner's morning summary: the owner alone, D-036): not offered on the screen
+EVERYONE = ("EXC-EXCHANGE", "EXC-CASH-BACK")
+FIXED = ("MSUM-OWNER",)
+
 DECISIONS = ("Grant", "Ask", "Block", "Default")
 SAY = {"Grant": "مسموح", "Ask": "يستأذنك", "Block": "ممنوع"}
 DURATIONS = {"week": 7, "month": 30, "three_months": 90, "none": None}

@@ -2592,9 +2592,8 @@ ${
 		el.classList.toggle("rc-58", String(receipt.width) === "58");
 		el.innerHTML = receiptHtml(Object.assign({ legal: (S.boot && S.boot.legal) || {}, shop: ((S.boot && S.boot.profile) || {}).name || "", receipt: (S.boot && S.boot.receipt) || {} }, rc));
 	}
-	function printReceipt(rc) {
-		fillReceipt(rc);
-		// the paper's width (the owner's setting, 80 or 58 mm): @page cannot follow a class, so its rule is written before printing
+	// the paper's width (the owner's setting, 80 or 58 mm): @page cannot follow a class, so its rule is written before printing
+	function setPageSize() {
 		let pg = document.getElementById("pp-page-size");
 		if (!pg) {
 			pg = document.createElement("style");
@@ -2602,6 +2601,11 @@ ${
 			document.head.appendChild(pg);
 		}
 		pg.textContent = String(((S.boot && S.boot.receipt) || {}).width) === "58" ? "@media print { @page { size: 58mm auto; margin: 2mm; } }" : "";
+	}
+	function printReceipt(rc) {
+		fillReceipt(rc);
+		// the paper's width (the owner's setting, 80 or 58 mm): @page cannot follow a class, so its rule is written before printing
+		setPageSize();
 		// review of 3361099 (7): the logo is drawn before the paper prints (at most a second; offline a logo not kept by the browser is left out)
 		const img = document.querySelector("#pp-receipt .rc-logo");
 		const ready = img && !img.complete && img.decode ? Promise.race([img.decode().catch(() => {}), new Promise((r) => setTimeout(r, 1000))]) : Promise.resolve();
@@ -3325,6 +3329,7 @@ ${(sum.modes || [])
 		if (!r) return;
 		r.classList.toggle("rc-58", String(((S.boot && S.boot.receipt) || {}).width) === "58");
 		r.innerHTML = unsentListHtml(S.queue);
+		setPageSize();
 		document.body.classList.add("pp-printing");
 		try {
 			window.print();

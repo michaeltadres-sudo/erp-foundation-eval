@@ -1925,9 +1925,15 @@ def sync_offline(batch: str):
         fail("BAD_PAYLOAD", "at most 200 invoices per batch")
     with cashier_api():        # D-025 #1 (paris_erp.pos_guard)
         results = [_sync_one(e if isinstance(e, dict) else {}) for e in entries]
-    from paris_erp import unsent_alert
-
-    unsent_alert.late_arrivals(entries, results)       # D-145 item 8: a sale that reached the server two hours late alerts (never raises)
+    # D-145 item 8: a sale that reached the server two hours late alerts the owner and the branch's managers, in a job queued after this
+    # request's commit (review 29 Dec, finding 7: a fault there never undoes the sales); only what the alert needs is passed, in order
+    rows = [(cstr(e.get("pos_profile")) if isinstance(e, dict) else "", cstr(e.get("offline_created_at"))[:19] if isinstance(e, dict) else "",
+             cstr(r.get("status")) if isinstance(r, dict) else "") for e, r in zip(entries, results)]
+    if any(st == "created" for _p, _t, st in rows):
+        try:
+            frappe.enqueue("paris_erp.unsent_alert.late_job", queue="short", rows=rows, user=frappe.session.user, enqueue_after_commit=True)
+        except Exception:  # noqa: BLE001  (the alert is not worth a failed sync)
+            frappe.log_error(title="paris_erp unsent late arrivals: queue", message=frappe.get_traceback())
     return {"results": results}
 
 

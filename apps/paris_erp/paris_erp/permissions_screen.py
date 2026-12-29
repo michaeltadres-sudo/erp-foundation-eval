@@ -34,18 +34,51 @@ def _owner_only():
         _refuse("OWNER_ONLY", _("Only the owner sets who may do what."), frappe.PermissionError)
 
 
+_MODS = {}
+
+
 def _defaults():
-    """action -> its default roles, read from the modules that check it (the same tables their require() calls use)."""
+    """action -> its default roles, read from the modules that check it (the same tables their require() calls use). The owner's fixed
+    actions are left out (no rule changes them)."""
     out = {}
     for m in L.MODULES:
         try:
             mod = importlib.import_module(f"paris_erp.{m}")
-        except Exception:  # noqa: BLE001  (a module that cannot load hides its actions; the CI test keeps the list whole)
+        except Exception:  # noqa: BLE001  (a module that cannot load hides its actions here; stop_all still blocks the whole catalogue)
             frappe.log_error(title="paris_erp permissions screen", message=f"module {m} not loaded")
             continue
         for action, roles in (getattr(mod, "ACTIONS", None) or {}).items():
+            if action in L.FIXED:
+                continue
             out[action] = tuple(roles) if isinstance(roles, (tuple, list, set, frozenset)) else ()
+            _MODS[action] = mod
     return out
+
+
+def _default_roles(user, action, table):
+    """The default roles the feature itself passes for this person (review finding 2): his own roles for an action open to everyone at the
+    till, a module's own default function where it has one (transfer suggestions: its holders), else the module's table."""
+    if action in L.EVERYONE:
+        return tuple(frappe.get_roles(user))
+    fn = getattr(_MODS.get(action), "_defaults", None)
+    if callable(fn):
+        try:
+            return tuple(fn(user, action))          # mod_default
+        except TypeError:
+            pass
+    return tuple(table.get(action, ()))
+
+
+def _now(rules, roles, defaults, branch=None):
+    """What holds now, worked out in memory from his live rules, in the same order as permission_rules.decide (a rule for the branch, then
+    one for every branch, then the default; the strictest of the same level)."""
+    order = ("Grant", "Ask", "Block")
+    specific = [r["decision"] for r in rules if r["branch"] and branch and r["branch"] == branch]
+    general = [r["decision"] for r in rules if not r["branch"]]
+    for group in (specific, general):
+        if group:
+            return max(group, key=order.index)
+    return "Grant" if set(roles) & set(defaults) else "Block"
 
 
 def _person(user):
@@ -82,14 +115,16 @@ def people():
 
     users = frappe.get_all("User", filters={"enabled": 1, "user_type": "System User", "name": ["not in", ("Administrator", "Guest")]},
                            fields=["name", "full_name"], order_by="full_name asc", limit=500)
-    rules = frappe.get_all(DT, fields=["user", "valid_until"], limit=10000)
+    today = getdate()
+    rules = [r for r in frappe.get_all(DT, fields=["user", "valid_until", "user_creation"], limit=10000)
+             if (not r.valid_until or getdate(r.valid_until) >= today) and PR._live(r, r.user)]
     out = []
     for u in users:
         if is_owner(u.name):
             continue
         roles = frappe.get_roles(u.name)
         mine = [r for r in rules if r.user == u.name]
-        ends = sorted(str(r.valid_until) for r in mine if r.valid_until)
+        ends = sorted(str(r.valid_until) for r in mine if r.valid_until and getdate(r.valid_until) >= today)
         out.append({"user": u.name, "full_name": u.full_name or u.name, "job": _job(roles), "branches": B.user_branches(u.name),
                     "rules": len(mine), "nearest_end": ends[0] if ends else None})
     return {"people": out}
@@ -101,23 +136,34 @@ def person(user: str):
     user = _person(user)
     roles = set(frappe.get_roles(user))
     d = _defaults()
-    rules = frappe.get_all(DT, filters={"user": user}, fields=["name", "action", "decision", "branch", "valid_until", "reason"], limit=10000)
+    rules = [r for r in frappe.get_all(DT, filters={"user": user}, fields=["name", "action", "decision", "branch", "valid_until", "reason",
+                                                                         "user_creation"], limit=10000)
+             if PR._live(r, user) and r.decision in L.SAY]
     groups = {}
     for action in sorted(d):
         if action not in L.LABELS:
             continue
         mine = [{"name": r.name, "decision": r.decision, "branch": r.branch, "valid_until": cstr(r.valid_until) or None} for r in rules
                 if r.action == action]
+        defaults = _default_roles(user, action, d)
         groups.setdefault(L.group_of(action), []).append({
-            "action": action, "label": L.LABELS[action], "default": "Grant" if roles & set(d[action]) else "Block", "rules": mine,
-            "now": PR.decide(user, action, d[action])})
+            "action": action, "label": L.LABELS[action], "default": "Grant" if roles & set(defaults) else "Block", "rules": mine,
+            "now": _now(mine, roles, defaults)})
     full = frappe.db.get_value("User", user, "full_name") or user
     return {"user": user, "full_name": full, "job": _job(roles), "branches": B.user_branches(user), "say": L.SAY,
             "groups": [{"key": g, "label": L.GROUPS[g], "actions": groups[g]} for g in L.GROUPS if g in groups]}
 
 
 def _rule_of(user, action, branch):
-    return frappe.db.get_value(DT, {"user": user, "action": action, "branch": branch or ["is", "not set"]}, "name")
+    """His rule for this action and branch. A rule left from a deleted user with the same id (its user_creation is another user's) never
+    holds (permission_rules._live): it is removed, so the owner's change makes a fresh rule that does (review finding 9)."""
+    name = frappe.db.get_value(DT, {"user": user, "action": action, "branch": branch or ["is", "not set"]}, "name")
+    if name:
+        created = frappe.db.get_value("User", user, "creation")
+        if str(frappe.db.get_value(DT, name, "user_creation") or "")[:19] != str(created)[:19]:
+            frappe.get_doc(DT, name).delete()
+            return None
+    return name
 
 
 @frappe.whitelist(methods=["POST"])
@@ -125,12 +171,12 @@ def set_rule(user: str, action: str, decision: str, reason: str, branch: str | N
     _owner_only()
     user = _person(user)
     d = _defaults()
-    if action not in d or action not in L.LABELS:
+    if action not in d or action not in L.LABELS or action in L.FIXED:
         _refuse("BAD_PAYLOAD", _("Unknown action."))
     if decision not in L.DECISIONS:
         _refuse("BAD_PAYLOAD", _("Choose allow, ask you, block, or his job's default."))
     branch = cstr(branch).strip() or None
-    if branch and not PR.works_in_branch(user, branch):
+    if branch and decision != "Default" and not PR.works_in_branch(user, branch):      # a rule of a branch he left may still be removed
         _refuse("NOT_HIS_BRANCH", _("{0} does not work in {1}.").format(user, branch))
     try:
         end = L.until(str(getdate()), duration or "none")
@@ -153,7 +199,7 @@ def set_rule(user: str, action: str, decision: str, reason: str, branch: str | N
                         "reason": reason}).insert()
     return {"user": user, "action": action, "branch": branch, "before": dict(before) if before else None,
             "after": None if decision == "Default" else {"decision": decision, "valid_until": end},
-            "now": PR.decide(user, action, d[action], branch)}
+            "now": PR.decide(user, action, _default_roles(user, action, d), branch)}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -164,9 +210,11 @@ def stop_all(user: str, reason: str):
     if len(reason) < 10:
         _refuse("BAD_PAYLOAD", _("Give the reason (at least 10 characters)."))
     n = 0
-    for action in sorted(_defaults()):
-        if action not in L.LABELS:
-            continue
+    # review finding 1: a rule for a branch beats the rule for every branch, so his branch rules go (the block for every branch then holds
+    # in each; a rule of a branch he left could not be saved again, D-118, but may be removed)
+    for name in frappe.get_all(DT, filters={"user": user, "branch": ["is", "set"]}, pluck="name"):
+        frappe.get_doc(DT, name).delete()
+    for action in sorted(a for a in L.LABELS if a not in L.FIXED):       # the whole catalogue, loaded module or not
         name = _rule_of(user, action, None)
         if name:
             doc = frappe.get_doc(DT, name)

@@ -10,13 +10,14 @@ linked to his numbers):
 A device that never comes back online cannot be seen here: the till's own red line is the alert then (NOT TESTED by the server)."""
 import frappe
 from frappe import _
+from frappe.rate_limiter import rate_limit
 from frappe.utils import add_to_date, cint, cstr, get_datetime, now_datetime
 
 from paris_erp import branch as B
 
 HOURS = 2                   # the study's two hours (the owner said "after two hours"); fixed in code, not a setting
 MAX_PENDING = 100000
-DEDUPE_SECONDS = 24 * 3600
+DEDUPE_SECONDS = HOURS * 3600      # review 29 Dec (finding 5): one alert per till within the two hours, whatever time or person reports
 
 
 def _refuse(code, msg, exc=frappe.ValidationError):
@@ -62,16 +63,15 @@ def _alert(pos_profile, kind, count, oldest, user):
 
     who, branch = _recipients(pos_profile)
     hours = int(_hours_since(oldest))
+    # the owner reads Arabic (review finding 11); the subject is a Text field: never cut
     if kind == "late":
-        text = _("Sales arrived late: {0} sale(s) from till {1} ({2}) reached the server {3} hour(s) after they were made.").format(
-            count, pos_profile, branch or "", hours)
+        text = f"بيع وصل متأخر: {count} بيعة من الكاشير {pos_profile} ({branch or ''}) وصلت البرنامج بعد {hours} ساعة من بيعها."
     else:
-        text = _("Sales not sent: till {0} ({1}) still holds {2} sale(s) not sent, the oldest {3} hour(s) ago.").format(
-            pos_profile, branch or "", count, hours)
+        text = f"بيع ما اتبعتش: الكاشير {pos_profile} ({branch or ''}) لسه عليه {count} بيعة ما اتبعتتش، أقدمهم من {hours} ساعة."
     for u in who:
         try:
             n = frappe.get_doc({"doctype": "Notification Log", "for_user": u, "type": "Alert", "document_type": "POS Profile",
-                                "document_name": pos_profile, "subject": frappe.utils.escape_html(text)[:140],
+                                "document_name": pos_profile, "subject": frappe.utils.escape_html(text),
                                 "email_content": frappe.utils.escape_html(text)})
             n.flags.ignore_permissions = True
             n.insert()
@@ -83,16 +83,13 @@ def _alert(pos_profile, kind, count, oldest, user):
 
 
 def _dedupe(key):
-    """True the first time a key is seen within a day (one alert per till and oldest sale)."""
+    """True the first time a key is seen within the window: one atomic set-if-absent, so two reports at once alert once."""
     c = frappe.cache()
-    k = f"paris_unsent_alert:{key}"
-    if c.get_value(k):
-        return False
-    c.set_value(k, 1, expires_in_sec=DEDUPE_SECONDS)
-    return True
+    return bool(c.set(c.make_key(f"paris_unsent_alert:{key}"), 1, ex=DEDUPE_SECONDS, nx=True))
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=30, seconds=3600, user_based=True)      # a till reports every 10 minutes; more is not a till
 def report(pos_profile: str, pending, oldest_at: str | None = None):
     user = frappe.session.user
     if not isinstance(pos_profile, str) or pos_profile not in (B.allowed_profiles(user) or []):
@@ -110,29 +107,45 @@ def report(pos_profile: str, pending, oldest_at: str | None = None):
         _refuse("BAD_PAYLOAD", _("oldest_at is the time of the oldest sale not sent, as the till saved it."))
     if _hours_since(oldest) < HOURS:
         return {"alerted": False, "hours": HOURS}
-    if not _dedupe(f"{pos_profile}|{user}|{str(oldest)[:19]}"):
+    if not _dedupe(pos_profile):
         return {"alerted": False, "hours": HOURS}
     _alert(pos_profile, "stuck", n, oldest, user)
     return {"alerted": True, "hours": HOURS}
 
 
-def late_arrivals(entries, results):
-    """After an offline sync: the sales posted now that were made two hours or more before, one alert per till. Returns how many were late.
-    Never raises (the sync's answer is what matters)."""
+def late_arrivals(entries, results, user=None):
+    """After an offline sync: the sales posted now that were made two hours or more before, one alert per till. Each sale is paired with its
+    own answer by position (the sync answers them 1:1 in order), and only a till of the syncing person's own profiles counts (review finding
+    6). Returns how many were late. Never raises (the sync's answer is what matters)."""
     try:
-        done = {cstr(r.get("client_uuid")) for r in (results if isinstance(results, list) else []) if isinstance(r, dict)
-                and r.get("status") == "created"}
+        user = user or frappe.session.user
+        mine = set(B.allowed_profiles(user) or [])
         late = {}
-        for e in entries if isinstance(entries, list) else []:
-            if not isinstance(e, dict) or cstr(e.get("client_uuid")) not in done or not isinstance(e.get("pos_profile"), str):
+        for e, r in zip(entries if isinstance(entries, list) else [], results if isinstance(results, list) else []):
+            if not isinstance(e, dict) or not isinstance(r, dict) or r.get("status") != "created":
+                continue
+            p = e.get("pos_profile")
+            if not isinstance(p, str) or p not in mine:
                 continue
             d = _when(e.get("offline_created_at"))
             if d is not None and _hours_since(d) >= HOURS:
-                n, oldest = late.get(e["pos_profile"], (0, d))
-                late[e["pos_profile"]] = (n + 1, min(oldest, d))
+                n, oldest = late.get(p, (0, d))
+                late[p] = (n + 1, min(oldest, d))
         for profile, (n, oldest) in late.items():
-            _alert(profile, "late", n, oldest, frappe.session.user)
+            frappe.db.savepoint("paris_unsent_late")
+            try:
+                _alert(profile, "late", n, oldest, user)
+            except Exception:  # noqa: BLE001
+                frappe.db.rollback(save_point="paris_unsent_late")
+                raise
         return sum(n for n, _o in late.values())
     except Exception as exc:  # noqa: BLE001
         frappe.log_error(title="paris_erp unsent late arrivals", message=cstr(exc)[:300])
         return 0
+
+
+def late_job(rows, user):
+    """The background job the sync queues after its commit: rows are (pos_profile, offline_created_at, status) of the batch, in order."""
+    frappe.set_user(user)
+    late_arrivals([{"pos_profile": p, "offline_created_at": t} for p, t, _s in rows], [{"status": st} for _p, _t, st in rows], user)
+    frappe.db.commit()
