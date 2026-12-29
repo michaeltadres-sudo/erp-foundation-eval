@@ -563,7 +563,7 @@ def run():
             st.expense_no_receipt_below = 77
             st.limit_change_reason = reason
             st.save(ignore_permissions=True)
-        check("owner_change_of_the_no_photo_amount_without_a_reason_refused", lambda: as_user(OWNER, lambda: refused(lambda: owner_sets(""), "LIMIT_REASON_REQUIRED")))
+        check("owner_change_of_the_no_photo_amount_without_a_reason_refused", lambda: as_user(OWNER, lambda: raises(lambda: owner_sets(""), "LIMIT_REASON_REQUIRED")))      # a ValidationError (limits._fresh_reason), not a PermissionError
         frappe.db.rollback()
         frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
         why = f"TEST F12 {TAG} owner sets the no-photo amount {secrets.token_hex(2)}"

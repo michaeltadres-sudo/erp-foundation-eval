@@ -116,7 +116,7 @@ def _run():
     frappe.get_doc({"doctype": "POS Profile", "name": f"MRGP {TAG}", "company": company, "warehouse": wh, "currency": cur, "selling_price_list": sell,
                     "write_off_account": wo, "write_off_cost_center": cc, "payments": [{"mode_of_payment": mop, "default": 1}],
                     "applicable_for_users": [{"user": mgr, "default": 1}]}).insert(ignore_permissions=True)
-    sup = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"MRGP {TAG}", "supplier_group": frappe.db.get_value("Supplier Group", {}, "name")}).insert(ignore_permissions=True).name
+    sup = frappe.get_doc({"doctype": "Supplier", "supplier_name": f"TEST MRGP SUPPLIER {TAG}", "supplier_group": frappe.db.get_value("Supplier Group", {}, "name")}).insert(ignore_permissions=True).name
     it = {}
     for k in ("a", "b"):
         it[k] = frappe.get_doc({"doctype": "Item", "item_code": f"MRGP-{k}-{TAG}", "item_name": f"MRGP {k} {TAG}", "item_group": grp, "stock_uom": "Nos",
