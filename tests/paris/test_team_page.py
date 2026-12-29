@@ -128,3 +128,11 @@ def test_the_menu_entry():
     assert e["door"] == M.DIRECT and e["kind"] == "page" and e["target"] == "paris-team" and e["label"] == "فريقك"
     assert e["menu"] == frozenset({M.OWNER}) and not e["staff"]           # the owner's alone in this step
     assert M.OWNER_HOME.index("my_team") == M.OWNER_HOME.index("approvals") + 1
+
+
+def test_review_1_fixes():
+    assert "if (!t.error && !t.on)" in HTML                                  # 2: a failed badge does not say the team is off
+    assert "withTimeout(" in JS and "Promise.race" in JS                     # 3: a call Frappe never ends frees the card
+    assert "overflow-wrap:anywhere" in JS and "white-space:normal" in JS     # 4: long words wrap at 360 px
+    assert "MIN_REASON = 5" in JS and "اكتب السبب في كلمتين على الأقل" in JS  # 5: the reason's length checked in his words
+    assert "running" in JS[JS.index("async function runNow("):]               # 6: one round per tap

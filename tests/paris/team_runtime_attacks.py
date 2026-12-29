@@ -231,7 +231,8 @@ def _body(OWNER, OW, T, TC):
     mod = {c["name"]: frappe.db.get_value("PARIS Team Card", c["name"], "modified") for c in ov["cards"]}
     ov2 = as_user(OWNER, lambda: T.overview())
     check("reading_the_screen_changes_nothing", lambda: (frappe.db.count("PARIS Team Card Event") == ev_n and all(
-        frappe.db.get_value("PARIS Team Card", n, "modified") == m for n, m in mod.items()) and all(c["state"] == "new" for c in ov2["cards"]), ""))
+        frappe.db.get_value("PARIS Team Card", n, "modified") == m for n, m in mod.items()) and {c["name"]: c["state"] for c in ov2["cards"]} == {
+        c["name"]: c["state"] for c in ov["cards"]}, ""))
     links = [e for c in ov2["cards"] for e in c.get("evidence", [])]
     check("the_evidence_is_our_own_links", lambda: (bool(links) and all(e["url"].startswith("/app/") and "//" not in e["url"][1:] for e in links), str(links[:3])))
     hc = as_user(OWNER, lambda: T.owner_home_card())
