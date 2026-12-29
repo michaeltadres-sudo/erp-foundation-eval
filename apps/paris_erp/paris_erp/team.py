@@ -335,7 +335,7 @@ def scheduled():
 
 
 # ---------------------------------------------------------------- the owner's screen and actions
-EVIDENCE_DOCTYPES = ("PARIS Anomaly", "PARIS Transfer Suggestion", "Sales Invoice", "PARIS Stocktake", "PARIS Sync Issue", "POS Opening Entry", "Item", "PARIS Cash Move", "PARIS Return Approval")
+EVIDENCE_DOCTYPES = ("POS Closing Entry", "PARIS Cheque", "PARIS Obligation", "Purchase Order", "PARIS Anomaly", "PARIS Transfer Suggestion", "Sales Invoice", "PARIS Stocktake", "PARIS Sync Issue", "POS Opening Entry", "Item", "PARIS Cash Move", "PARIS Return Approval")
 
 
 def _evidence_links(raw):

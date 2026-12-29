@@ -11,7 +11,8 @@ from paris_erp import branch as B
 from paris_erp import daily_report_logic as DRL
 from paris_erp import team_logic as L
 
-ROUTES = {"anomaly": "/app/paris-anomaly", "transfers": "/app/paris-transfer-suggestion", "backup": "/app/paris-backup-run", "approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
+ROUTES = {"closing": "/app/pos-closing-entry", "cheques": "/app/paris-cheque", "overdue": "/app/query-report/Accounts Receivable", "obligations": "/paris-obligations",
+          "purchase": "/app/purchase-order", "anomaly": "/app/paris-anomaly", "transfers": "/app/paris-transfer-suggestion", "backup": "/app/paris-backup-run", "approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
           "stock": "/app/query-report/Stock Balance", "returns": "/app/paris-daily-report", "sync": "/app/paris-sync-issue"}
 
 
@@ -217,9 +218,114 @@ def ri5(ctx):
     return _done(cards, notes=["MON-1 health events are not in this copy"])
 
 
-CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST3": st3, "ST4": st4, "RI1": ri1, "RI3": ri3, "RI4": ri4, "RI5": ri5}
+# ---------------------------------------------------------------- the accounts manager
+def fi1(ctx):
+    """FI1: a drawer difference at a closing (counted - expected over its payment lines, as the morning summary reads it, but per closing):
+    short 20 / 200 / 500 and over 50 (D1); a branch short more than once in the last 7 days is said so. Since the switch-on."""
+    from paris_erp import daily_report as DR
+
+    start = max(getdate(add_days(ctx["today"], -7)), getdate(ctx.get("started_on") or "2000-01-01"))
+    heads = [c for c in frappe.get_all("POS Closing Entry", filters={"docstatus": 1, "posting_date": [">=", start], "company": ["in", ctx["companies"] or ["-"]]},
+                                       fields=["name", "company", "pos_profile", "user", "posting_date", "status"], limit_page_length=0)
+             if (c.status or "") != "Failed"]
+    rows = DR._trusted_children("POS Closing Entry Detail", "POS Closing Entry", [h.name for h in heads], ["expected_amount", "closing_amount"])
+    diff = {}
+    for r in rows:
+        diff[r.parent] = diff.get(r.parent, 0.0) + flt(r.closing_amount) - flt(r.expected_amount)
+    shorts = {}
+    for h in heads:
+        if L.drawer_severity(diff.get(h.name, 0.0)) and diff.get(h.name, 0.0) < 0:
+            shorts.setdefault(B.branch_of_profile(h.pos_profile), []).append(h.name)
+    cards = []
+    for h in heads:
+        d = flt(diff.get(h.name, 0.0), 2)
+        sev = L.drawer_severity(d)
+        if not sev:
+            continue
+        br = B.branch_of_profile(h.pos_profile)
+        again = d < 0 and len(shorts.get(br, [])) > 1
+        head = (f"عجز {abs(d):,.0f} في درج {_branch_name(br)} يوم {h.posting_date}" if d < 0 else f"زيادة {d:,.0f} في درج {_branch_name(br)} يوم {h.posting_date}")
+        cards.append(_card("FI1", "O", h.company, br, h.name, "", sev, head + ("، وده تاني عجز في الأسبوع ده" if again else ""),
+                           ["افتح قفل الوردية وراجع العد مع الكاشير", "ده يتراجع، مش اتهام"], "closing",
+                           evidence=[{"doctype": "POS Closing Entry", "name": h.name}], amount=abs(d), people=[h.user]))
+    return _done(cards)
+
+
+def fi3(ctx):
+    """FI3: the open cheques due inside the owner's own window (the cheques screen's setting), late ones included; one card per direction and
+    branch; the ones we pay are High."""
+    from paris_erp import cheque_logic as CQL
+    from paris_erp import cheques as CQ
+
+    rows = CQL.due(CQ._open_rows(None), ctx["today"], CQ.settings().days_ahead)
+    per = {}
+    for r in rows:
+        per.setdefault((r["direction"], r.get("branch") or ""), []).append(r)
+    cards = []
+    for (direction, br), items in sorted(per.items()):
+        total = sum(flt(x["amount"]) for x in items)
+        word = "شيك علينا" if direction == "Issued" else "شيك لينا"
+        cards.append(_card("FI3", "S", None, br or None, direction, "", "High" if direction == "Issued" else "Medium",
+                           f"{len(items)} {word} مستحق قريب بـ{total:,.0f} ({_branch_name(br)})",
+                           ["افتح الشيكات وجهّز الرصيد أو التحصيل"], "cheques", evidence=[{"doctype": "PARIS Cheque", "name": x["name"]} for x in items[:10]],
+                           amount=total, quantity=len(items)))
+    return _done(cards)
+
+
+def fi4(ctx):
+    """FI4: the overdue customers of each branch (the overdue screen's own rows, chain-wide): one card per branch with the count and total."""
+    from paris_erp import overdue as OV
+
+    rows = OV.overdue_rows(ctx["today"])
+    per = {}
+    for r in rows:
+        per.setdefault(r.get("branch") or "", []).append(r)
+    cards = []
+    for br, items in sorted(per.items()):
+        total = sum(flt(x["overdue_amount"]) for x in items)
+        cards.append(_card("FI4", "S", None, br or None, "overdue", "", "Medium", f"{len(items)} عميل متأخر في الدفع بـ{total:,.0f} ({_branch_name(br)})",
+                           ["افتح المتأخرات وكلّم العملاء"], "overdue", amount=total, quantity=len(items)))
+    return _done(cards)
+
+
+def fi6(ctx):
+    """FI6: an open obligation (rent, a bill, a tax) due inside the obligations screen's reminder days, or late (High)."""
+    from paris_erp import obligations as OB
+
+    upto = add_days(ctx["today"], OB.default_days())
+    rows = frappe.get_all("PARIS Obligation", filters={"status": "Open", "due_date": ["<=", upto], "company": ["in", ctx["companies"] or ["-"]]},
+                          fields=["name", "title", "company", "branch", "due_date", "amount"], order_by="due_date asc", limit_page_length=0)
+    cards = []
+    for r in rows:
+        late = getdate(r.due_date) < getdate(ctx["today"])
+        cards.append(_card("FI6", "S", r.company, r.branch, r.name, str(r.due_date), "High" if late else "Medium",
+                           f"{L.safe_name(r.title)} {'فات معاده' if late else 'معاده'} يوم {r.due_date}", ["افتح الالتزامات وسجّل الدفع"], "obligations",
+                           evidence=[{"doctype": "PARIS Obligation", "name": r.name}], amount=flt(r.amount) or None))
+    return _done(cards)
+
+
+# ---------------------------------------------------------------- the purchasing manager
+def pu4(ctx):
+    """PU4: an automatic draft purchase order (the purchase screen's own drafts) waiting over 2 days for approval."""
+    from paris_erp import auto_po as AP
+
+    old = add_days(ctx["today"], -2)
+    names = [n for ns in AP.open_drafts().values() for n in ns]
+    rows = frappe.get_all("Purchase Order", filters={"name": ["in", names or ["-"]], "creation": ["<", f"{old} 00:00:00"]},
+                          fields=["name", "supplier", "company", "grand_total", "creation"], limit_page_length=0)
+    cards = []
+    for r in rows:
+        cards.append(_card("PU4", "S", r.company, None, r.name, "", "Medium",
+                           f"طلب شراء من {L.safe_name(r.supplier)} مستني موافقتك من يوم {getdate(r.creation)}",
+                           ["افتح طلب الشراء ووافق أو عدّل"], "purchase", evidence=[{"doctype": "Purchase Order", "name": r.name}], amount=flt(r.grand_total)))
+    return _done(cards)
+
+
+CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST3": st3, "ST4": st4, "RI1": ri1, "RI3": ri3, "RI4": ri4, "RI5": ri5,
+          "FI1": fi1, "FI3": fi3, "FI4": fi4, "FI6": fi6, "PU4": pu4}
 NEEDS = {"EX1": "paris_erp.approvals", "ST1": "PARIS Stocktake", "RI4": "PARIS Sync Issue", "ST4": "paris_erp.month_close",
-         "ST3": "PARIS Transfer Suggestion", "RI1": "PARIS Anomaly", "RI5": "PARIS Backup Run"}
+         "ST3": "PARIS Transfer Suggestion", "RI1": "PARIS Anomaly", "RI5": "PARIS Backup Run",
+         "FI1": "paris_erp.daily_report", "FI3": "PARIS Cheque", "FI4": "paris_erp.overdue", "FI6": "PARIS Obligation", "PU4": "paris_erp.auto_po"}
 
 
 def as_of_dt(ctx):
