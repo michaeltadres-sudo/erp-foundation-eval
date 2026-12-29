@@ -57,6 +57,11 @@ def test_the_profile_stays_reachable_when_frappes_phone_bar_is_hidden():
     nav = (APP / "public/js/paris_nav.js").read_text(encoding="utf-8")
     b = nav[nav.index("function build()"):nav.index("function active(")]
     assert 'profileLink("pn-tab pn-me")' in b
+    # owner-lab 52546079142: a simple screen (branch manager, cashier, accountant) opens no /desk/profile («غير مسموح»), so the tab is
+    # never offered there (the menu shows only what a person can already open); the owner and a full desk keep it
+    assert "!simpleScreen()" in b[b.index("profileLink(\"pn-tab pn-me\")") - 60:b.index("profileLink(\"pn-tab pn-me\")")]
+    sf = nav[nav.index("function simpleScreen("):nav.index("\n\t}", nav.index("function simpleScreen("))]
+    assert "paris_workspace" in sf and ".simple" in sf
     f = nav[nav.index("function profileLink("):nav.index("function build()")]
     assert '"/desk/profile"' in f and 'data-pn", "me"' in f
     assert "#paris-nav .pn-tab.pn-me{display:none" in nav
