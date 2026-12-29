@@ -151,6 +151,7 @@
 	var ICONS = {
 		back: ["M9 5l7 7-7 7"],
 		home: ["M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"],
+		me: ["M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", "M4 21a8 8 0 0 1 16 0"],
 		pos: ["M3 4h2l2.4 11h10.4L20 7H6", "M9 19.5h.01", "M17 19.5h.01"],
 		reports: ["M4 20V10", "M10 20V4", "M16 20v-7", "M21 20H3"],
 		ask: ["M4 5h16v11H9l-5 4z", "M8.5 10.5h7"],
@@ -182,13 +183,14 @@
 		"#paris-nav .pn-tab.pn-back{flex:0 0 58px;color:#13294B;background:#F6F4EF}" +
 		"#paris-nav .pn-tab.pn-home{flex:0 0 72px;color:#13294B}" +
 		"#paris-nav .pn-tab.pn-out{flex:0 0 58px;color:#9A3412}" +
+		"#paris-nav .pn-tab.pn-me{display:none;flex:0 0 58px;color:#13294B}" +
 		// review M2: on a phone Frappe's own tab bar (Search, Notifications, Profile) sits at the bottom below 768px while body has .has-mobile-nav;
 		// the dock goes just above it for every person whose desk keeps those tabs (a simple screen's are off or swept: the dock covers that row)
 		"@media (max-width:767.98px){body.has-mobile-nav:not(.paris-simple) #paris-nav.pn-desk .pn-dock{bottom:var(--desk-mobile-nav-height,57px)}}" +
 		// re-review N3: that height already holds the iPhone's home-indicator inset (mobile_nav.scss): no second inset under the dock's buttons
 		"@media (max-width:767.98px){body.has-mobile-nav:not(.paris-simple) #paris-nav.pn-desk .pn-dock{padding-bottom:0}}" +
 		// trial remark (26 Dec, his phone): two bars stacked on the till. Where the PARIS bar shows, Frappe's own phone tab bar goes (one bar)
-		"@media (max-width:767.98px){body.pn-bar-on frappe-mobile-nav{display:none !important}body.pn-bar-on .main-section{padding-bottom:0 !important}" +
+		"@media (max-width:767.98px){body.pn-bar-on frappe-mobile-nav{display:none !important}body.pn-bar-on #paris-nav .pn-tab.pn-me{display:flex}body.pn-bar-on .main-section{padding-bottom:0 !important}" +
 		// same specificity as the M2 and N3 rules above, later: with Frappe's bar gone the dock goes back to the bottom, with the home-indicator inset
 		"body.pn-bar-on.has-mobile-nav #paris-nav.pn-desk .pn-dock{bottom:0;padding-bottom:env(safe-area-inset-bottom)}}" +
 		"body.pn-www{padding-top:48px !important}" +
@@ -376,6 +378,15 @@
 		a.appendChild(el("span", null, "الرئيسية"));
 		return a;
 	}
+	// one bar on the phone (Frappe's own tab bar is hidden under ours): its Profile tab, the person's own page and the desk's sign-out, is here
+	function profileLink(cls) {
+		var a = el("a", cls);
+		a.setAttribute("data-pn", "me");
+		a.href = "/desk/profile";
+		a.appendChild(icon("me"));
+		a.appendChild(el("span", null, "حسابي"));
+		return a;
+	}
 	function build() {
 		root = el("div", DESK ? "pn pn-desk" : "pn pn-www");
 		root.id = "paris-nav";
@@ -396,6 +407,7 @@
 		bar.setAttribute("aria-label", "القايمة");
 		dock.appendChild(bar);
 		if (DESK) dock.appendChild(homeLink("pn-tab pn-home"));
+		if (DESK) dock.appendChild(profileLink("pn-tab pn-me"));
 		if (DESK) dock.appendChild(outButton("pn-tab pn-out"));
 		root.appendChild(dock);
 		document.body.appendChild(root);
