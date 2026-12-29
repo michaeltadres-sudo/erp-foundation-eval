@@ -511,6 +511,45 @@ def run():
             except Exception as e:  # noqa: BLE001
                 _info(f"rule {n} not removed: {_err(e)}")
         frappe.db.commit()
+    # ---------------------------------------------------------------- D-145 item 6 (group C): a small expense without a photo
+    # under the owner's amount (PARIS Settings expense_no_receipt_below, empty = off) the photo may be left out; the expense is marked and always waits
+    # for the owner, even under its category's auto-approve limit; at or above the amount, or with the setting off, the photo is still required
+    NOREC = make_category(OWNER, "NOREC", 500, 0, EXP2)
+    def set_no_receipt(v):
+        frappe.db.sql("delete from `tabSingles` where doctype='PARIS Settings' and field='expense_no_receipt_below'")
+        if v is not None:
+            frappe.db.sql("insert into `tabSingles` (doctype, field, value) values ('PARIS Settings', 'expense_no_receipt_below', %s)", (str(v),))
+        frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+        frappe.db.commit()
+    try:
+        check("no_photo_still_refused_while_the_setting_is_off", lambda: raises(lambda: rec(U["mgr_b"], branch=wb, category=NOREC, receipt=None, amount=10), "RECEIPT_REQUIRED"))
+        set_no_receipt(50)
+        r = rec(U["mgr_b"], branch=wb, category=NOREC, receipt=None, amount=49)
+        frappe.db.commit()
+        check("small_expense_without_photo_is_recorded_marked_and_waits_for_the_owner", lambda: (
+            r["status"] == "Pending Approval" and not r.get("journal_entry") and cint(get(r["name"], "no_receipt")) == 1, f"{r} no_receipt={get(r['name'], 'no_receipt')}"))
+        check("at_the_amount_a_photo_is_required", lambda: raises(lambda: rec(U["mgr_b"], branch=wb, category=NOREC, receipt=None, amount=50), "RECEIPT_REQUIRED"))
+        r2 = rec(U["mgr_b"], branch=wb, category=NOREC, amount=20)
+        frappe.db.commit()
+        check("with_a_photo_it_is_not_marked", lambda: (cint(get(r2["name"], "no_receipt")) == 0, str(r2)))
+        def client_marks():
+            d = frappe.get_doc({"doctype": DT, "branch": wb, "category": NOREC, "amount": 22, "expense_date": str(TODAY), "receipt": upload(U["mgr_b"]),
+                                "no_receipt": 1, "note": f"TEST F12 {TAG} client mark"})
+            d.flags.ignore_permissions = True
+            d.insert()
+            return d.name
+        n3 = as_user(U["mgr_b"], client_marks)
+        frappe.db.commit()
+        check("the_mark_is_the_servers_not_the_clients", lambda: (cint(get(n3, "no_receipt")) == 0, str(get(n3, "no_receipt"))))
+        def sys_sets():
+            st = frappe.get_single("PARIS Settings")
+            st.expense_no_receipt_below = 999
+            st.limit_change_reason = f"TEST F12 {TAG} attack on the no-photo amount {secrets.token_hex(2)}"
+            st.save(ignore_permissions=True)
+        check("non_owner_system_manager_cannot_set_the_no_photo_amount", lambda: as_user(U["sysmgr"], lambda: refused(sys_sets, "OWNER_ONLY")))
+        frappe.db.rollback()
+    finally:
+        set_no_receipt(None)
     # ---------------------------------------------------------------- D-036: a non-owner System Manager with an owner designated
     had_owner = OW.owner_account()
     try:
