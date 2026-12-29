@@ -11,7 +11,7 @@ from paris_erp import branch as B
 from paris_erp import daily_report_logic as DRL
 from paris_erp import team_logic as L
 
-ROUTES = {"closing": "/app/pos-closing-entry", "cheques": "/app/paris-cheque", "overdue": "/app/query-report/PARIS Overdue Receivables", "obligations": "/paris-obligations",
+ROUTES = {"daily": "/app/paris-daily-report", "closing": "/app/pos-closing-entry", "cheques": "/app/paris-cheque", "overdue": "/app/query-report/PARIS Overdue Receivables", "obligations": "/paris-obligations",
           "purchase": "/app/purchase-order", "anomaly": "/app/paris-anomaly", "transfers": "/app/paris-transfer-suggestion", "backup": "/app/paris-backup-run", "approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
           "stock": "/app/query-report/Stock Balance", "returns": "/app/paris-daily-report", "sync": "/app/paris-sync-issue"}
 
@@ -223,6 +223,68 @@ def ri5(ctx):
     return _done(cards, notes=["MON-1 health events are not in this copy"])
 
 
+# ---------------------------------------------------------------- the sales manager
+INV_FIELDS = ["name", "company", "pos_profile", "posting_date", "is_return", "grand_total", "rounded_total", "discount_amount"]
+
+
+def _branch_days(ctx, days):
+    """{(company, branch, day): [invoices]} of the till sales of the given days (the daily report's rows)."""
+    rows = frappe.get_all("Sales Invoice", filters={"docstatus": 1, "company": ["in", ctx["companies"] or ["-"]], "pos_profile": ["is", "set"],
+                                                    "posting_date": ["in", [str(d) for d in days] or ["-"]]}, fields=INV_FIELDS, limit_page_length=0)
+    out = {}
+    for r in rows:
+        out.setdefault((r.company, B.branch_of_profile(r.pos_profile), str(r.posting_date)), []).append(dict(r))
+    return out
+
+
+def sa1(ctx):
+    """SA1: a branch's net sales yesterday against the same weekday of the 4 weeks before (DRL.sales_block's net_total). A day before the
+    switch-on is not raised."""
+    y = getdate(add_days(ctx["today"], -1))
+    if y < getdate(ctx.get("started_on") or "2000-01-01"):
+        return _done([])
+    past = [getdate(add_days(y, -7 * k)) for k in range(1, 5)]
+    per = _branch_days(ctx, [y] + past)
+    branches = {(co, br) for (co, br, _d) in per}
+    cards = []
+    for co, br in sorted(branches, key=str):
+        hist = [DRL.sales_block(per.get((co, br, str(d)), []))["net_total"] for d in past]
+        now_net = DRL.sales_block(per.get((co, br, str(y)), []))["net_total"]
+        sev = L.sales_drop_severity(now_net, hist)
+        if sev:
+            sold = [h for h in hist if h > 0]
+            avg = sum(sold) / len(sold)
+            cards.append(_card("SA1", "O", co, br, "drop", str(y), sev,
+                               f"بيع {_branch_name(br)} امبارح {now_net:,.0f} بس، والمعتاد في اليوم ده حوالي {avg:,.0f}",
+                               ["شوف التقرير اليومي للفرع", "اتأكد إن كل الورديات اتقفلت والمبيعات اترفعت"], "daily", amount=now_net))
+    return _done(cards)
+
+
+def sa2(ctx):
+    """SA2: a branch day (the last 7 days, since the switch-on) whose discounts (DRL.discount_block on the trusted invoice lines) are 15 %
+    or more of what was sold before them, with sales of 2,000 or more."""
+    from paris_erp import daily_report as DR
+
+    start = max(getdate(add_days(ctx["today"], -7)), getdate(ctx.get("started_on") or "2000-01-01"))
+    days = [getdate(add_days(start, k)) for k in range((getdate(ctx["today"]) - start).days + 1)]
+    per = _branch_days(ctx, days)
+    names = [i["name"] for invs in per.values() for i in invs if not i.get("is_return")]
+    items = DR._trusted_children("Sales Invoice Item", "Sales Invoice", names, ["qty", "rate", "price_list_rate"]) if names else []
+    by_parent = {}
+    for it in items:
+        by_parent.setdefault(it.parent, []).append(dict(it))
+    cards = []
+    for (co, br, day), invs in sorted(per.items(), key=str):
+        sales = DRL.sales_block(invs)["total"]
+        disc = DRL.discount_block(invs, [x for i in invs for x in by_parent.get(i["name"], [])])["total"]
+        sev = L.discount_severity(disc, sales)
+        if sev:
+            cards.append(_card("SA2", "O", co, br, "discount", day, sev,
+                               f"خصومات {_branch_name(br)} يوم {day} بـ{disc:,.0f} ({L.discount_pct(disc, sales)} % من البيع)",
+                               ["شوف الخصومات في التقرير اليومي", "ده يتراجع، مش اتهام"], "daily", amount=disc))
+    return _done(cards)
+
+
 # ---------------------------------------------------------------- the accounts manager
 def fi1(ctx):
     """FI1: a drawer difference at a closing (counted - expected over its payment lines, as the morning summary reads it, but per closing):
@@ -338,7 +400,7 @@ def pu4(ctx):
 
 
 CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST3": st3, "ST4": st4, "RI1": ri1, "RI3": ri3, "RI4": ri4, "RI5": ri5,
-          "FI1": fi1, "FI3": fi3, "FI4": fi4, "FI6": fi6, "PU4": pu4}
+          "FI1": fi1, "FI3": fi3, "FI4": fi4, "FI6": fi6, "PU4": pu4, "SA1": sa1, "SA2": sa2}
 NEEDS = {"EX1": "paris_erp.approvals", "ST1": "PARIS Stocktake", "RI4": "PARIS Sync Issue", "ST4": "paris_erp.month_close",
          "ST3": "PARIS Transfer Suggestion", "RI1": "PARIS Anomaly", "RI5": "PARIS Backup Run",
          "FI1": "paris_erp.daily_report", "FI3": "PARIS Cheque", "FI4": "paris_erp.overdue", "FI6": "PARIS Obligation", "PU4": "paris_erp.auto_po"}

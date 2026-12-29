@@ -11,7 +11,7 @@ OPEN_STATES = ("new", "seen", "mine", "snoozed")
 # the eleven managers; `checks` lists what is built (step 1: executive, stock, risk); learning = choice 6 «تحت التدريب»
 MANAGERS = (
     {"id": "executive", "name_ar": "المدير التنفيذي", "checks": ("EX1", "EX2")},
-    {"id": "sales", "name_ar": "مدير المبيعات", "checks": ()},
+    {"id": "sales", "name_ar": "مدير المبيعات", "checks": ("SA1", "SA2")},
     {"id": "stock", "name_ar": "مدير المخزن", "checks": ("ST1", "ST3", "ST4")},
     {"id": "accounts", "name_ar": "مدير الحسابات", "checks": ("FI1", "FI3", "FI4", "FI6")},
     {"id": "purchasing", "name_ar": "مدير المشتريات", "checks": ("PU4",)},
@@ -35,6 +35,37 @@ COVERED_BY = {"cash_diff_repeat": "FI1", "high_discount": "SA2"}
 NO_ORIGINAL = "without an original invoice"      # the F15 finding's own words (anomaly_logic.return_no_original)
 BACKUP_LATE_HOURS = 26                            # as the backup screen (backup_logic.is_late)
 RI1_HIGH = {"price_edited", "after_close"}
+
+
+SALES_MIN_AVG, SALES_MIN_DAYS, SALES_DROP = 2000, 3, ((40, "High"), (60, "Medium"))
+DISCOUNT_PCT, DISCOUNT_MIN_SALES = 15, 2000
+
+
+def sales_drop_severity(net, past):
+    """SA1: yesterday's net sales against the same weekday of the weeks before (days with no sale are not counted as days sold)."""
+    sold = [float(x) for x in past if float(x or 0) > 0]
+    if len(sold) < SALES_MIN_DAYS:
+        return None
+    avg = sum(sold) / len(sold)
+    if avg < SALES_MIN_AVG:
+        return None
+    pct = float(net or 0) * 100 / avg
+    for lim, sev in SALES_DROP:
+        if pct < lim:
+            return sev
+    return None
+
+
+def discount_pct(discount, sales):
+    gross = float(sales or 0) + float(discount or 0)
+    return round(float(discount or 0) * 100 / gross, 1) if gross > 0 else 0.0
+
+
+def discount_severity(discount, sales):
+    """SA2: a branch day's discounts as a share of what was sold before them (D1: 15 % with sales of 2,000 or more)."""
+    if float(sales or 0) < DISCOUNT_MIN_SALES:
+        return None
+    return "Medium" if discount_pct(discount, sales) >= DISCOUNT_PCT else None
 
 
 def due(check_id, weekday, kind, weekly_day=SATURDAY):
