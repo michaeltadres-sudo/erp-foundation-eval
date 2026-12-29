@@ -208,6 +208,33 @@ def _body(OWNER, OW, T, TC):
                          "reason_code": "TEST", "run_id": f"TEST-{TAG}"})
     ts.name = f"TEST-TEAM-TRS-{TAG}"
     ts.db_insert()          # superseded again at the end of the script (review 1 #8: later transfer checks see no stray Open row)
+    # step 4: a closing short by 250 (FI1 High), an issued cheque due tomorrow (FI3 High), a late rent (FI6 High), an old automatic draft order (PU4)
+    sup = frappe.get_all("Supplier", pluck="name", limit=1)
+    cl = frappe.get_doc({"doctype": "POS Closing Entry", "company": COMPANY, "pos_profile": PA, "user": U["cashier"], "posting_date": nowdate(),
+                         "period_start_date": nowdate() + " 09:00:00", "period_end_date": nowdate() + " 21:00:00", "docstatus": 1, "status": "Submitted"})
+    cl.name = f"TEST-TEAM-CL-{TAG}"
+    cl.db_insert()
+    det = frappe.get_doc({"doctype": "POS Closing Entry Detail", "parent": cl.name, "parenttype": "POS Closing Entry", "parentfield": "payment_reconciliation",
+                          "idx": 1, "mode_of_payment": "Cash", "opening_amount": 0, "expected_amount": 1000, "closing_amount": 750})
+    det.db_insert()
+    cq = frappe.get_doc({"doctype": "PARIS Cheque", "direction": "Issued", "party_type": "Supplier", "party": sup[0] if sup else "TEST", "company": COMPANY,
+                         "branch": WA, "amount": 1500, "cheque_no": f"T{TAG}", "bank_name": "TEST BANK", "cheque_date": str(add_days(nowdate(), 1)),
+                         "status": "In Hand"})
+    cq.name = f"TEST-TEAM-CQ-{TAG}"
+    cq.db_insert()
+    ob = frappe.get_doc({"doctype": "PARIS Obligation", "title": f"TEST TEAM rent {TAG}", "kind": "Rent", "company": COMPANY, "branch": WA,
+                         "due_date": str(add_days(nowdate(), -1)), "amount": 3000, "status": "Open", "recurrence": "None"})
+    ob.name = f"TEST-TEAM-OB-{TAG}"
+    ob.db_insert()
+    po = None
+    if sup and frappe.db.has_column("Purchase Order", "paris_auto_po"):
+        pod = frappe.get_doc({"doctype": "Purchase Order", "supplier": sup[0], "company": COMPANY, "transaction_date": nowdate(),
+                              "schedule_date": str(add_days(nowdate(), 7)), "set_warehouse": WA, "paris_auto_po": f"TEST-{TAG}",
+                              "items": [{"item_code": I1, "qty": 1, "rate": 10, "warehouse": WA, "schedule_date": str(add_days(nowdate(), 7))}]})
+        pod.flags.ignore_permissions = True
+        pod.insert()
+        po = pod.name
+        frappe.db.sql("update `tabPurchase Order` set `creation` = %s where `name` = %s", (add_days(nowdate(), -3) + " 09:00:00", po))
     si = frappe.get_doc({"doctype": "PARIS Sync Issue", "issue_type": "Error", "status": "Open", "pos_profile": PA, "message": f"TEST TEAM {TAG}"})
     si.name = f"TEST-TEAM-SYNC-{TAG}"
     si.db_insert()
@@ -221,8 +248,15 @@ def _body(OWNER, OW, T, TC):
 
     r1 = as_user(OWNER, lambda: T.run_now())
     # D-072: step 3 adds ST3 (weekly, run when he asks), RI1 and RI5 to the built checks; the set grows, nothing else changes
-    check("a_round_runs_every_built_check", lambda: ({x["check_id"] for x in r1["results"]} == {"EX1", "EX2", "ST1", "ST4", "RI3", "RI4", "ST3", "RI1", "RI5"},
+    check("a_round_runs_every_built_check", lambda: ({x["check_id"] for x in r1["results"]} == {"EX1", "EX2", "ST1", "ST4", "RI3", "RI4", "ST3", "RI1", "RI5",
+                                                                                                "FI1", "FI3", "FI4", "FI6", "PU4"},
                                                      str(r1)[:300]))
+    check("a_short_closing_makes_one_high_card", lambda: (len(mine("FI1")) == 1 and mine("FI1")[0].severity == "High", str(mine("FI1"))))
+    check("an_issued_cheque_due_makes_a_high_card", lambda: (len(mine("FI3")) == 1 and mine("FI3")[0].severity == "High", str(mine("FI3"))))
+    check("a_late_obligation_makes_a_high_card", lambda: (len(mine("FI6")) == 1 and mine("FI6")[0].severity == "High", str(mine("FI6"))))
+    if po:
+        check("an_old_draft_order_makes_a_card", lambda: (len(frappe.get_all("PARIS Team Card", filters={"check_id": "PU4", "state": ["!=", "closed"],
+                                                                                                         "evidence": ["like", f"%{po}%"]})) == 1, po))
     check("an_unusual_case_makes_one_card_per_branch_rule_and_day", lambda: (len(mine("RI1")) == 1 and mine("RI1")[0].severity == "High", str(mine("RI1"))))
     check("open_transfer_suggestions_make_one_card", lambda: (len(frappe.get_all("PARIS Team Card", filters={"check_id": "ST3", "state": ["!=", "closed"]})) == 1, ""))
     # D-072 (review 1 #1): with PARIS backup on, its own record decides (newest successful run within 26 h); with it off, the files

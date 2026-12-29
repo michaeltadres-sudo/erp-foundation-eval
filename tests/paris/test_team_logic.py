@@ -97,7 +97,8 @@ def test_the_managers():
     ids = [m["id"] for m in t.MANAGERS]
     assert ids == ["executive", "sales", "stock", "accounts", "purchasing", "production", "staff", "customers", "marketing", "risk", "growth"]
     built = {m["id"] for m in t.MANAGERS if m["checks"]}
-    assert built == {"executive", "stock", "risk"}                               # build step 1
+    # D-072: step 4 builds the accounts and purchasing managers' first checks; the others stay as they were
+    assert built == {"executive", "stock", "risk", "accounts", "purchasing"}
     assert all(m["name_ar"] for m in t.MANAGERS)
     learning = {m["id"] for m in t.MANAGERS if m.get("learning")}
     assert learning == {"customers", "marketing", "growth"}                      # choice 6 «تحت التدريب»
