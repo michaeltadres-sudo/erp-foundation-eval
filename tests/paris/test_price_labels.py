@@ -69,3 +69,9 @@ def test_the_page_and_the_menu():
     menu = (APP / "menu_logic.py").read_text(encoding="utf-8")
     line = [x for x in menu.splitlines() if '"paris-price-labels"' in x][0]
     assert '"stock", None' in line and "(O, M)" in line
+
+
+def test_a_counter_of_an_open_count_reads_no_stock_here():
+    # review 29 Dec (D-146, finding 5): one label per piece in stock is the stock count; refused while he counts that branch (blind count)
+    g = PY[PY.index("def collect("):]
+    assert "stocktake.blind_warehouse(" in g and g.index("stocktake.blind_warehouse(") < g.index("`tabBin`")

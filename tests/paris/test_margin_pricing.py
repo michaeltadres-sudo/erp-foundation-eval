@@ -82,3 +82,9 @@ def test_the_page_and_the_menu():
     menu = (APP / "menu_logic.py").read_text(encoding="utf-8")
     line = [x for x in menu.splitlines() if '"paris-margin-pricing"' in x][0]
     assert '"stock", None' in line and "(O,)" in line
+
+
+def test_only_the_price_valid_today_is_changed():
+    # review 29 Dec (D-146, finding 12): a future or an expired price row is left alone; a new row is made when none is valid today
+    a = PY[PY.index("def apply_price_plan("):]
+    assert "valid_from" in a and "valid_upto" in a

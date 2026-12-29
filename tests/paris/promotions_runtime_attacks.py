@@ -190,16 +190,27 @@ def drop_rule(owner_user, name):
     frappe.db.commit()
 
 
+def _floor_setting(value):
+    frappe.db.sql("delete from `tabSingles` where doctype='PARIS Settings' and field='discount_floor_cost_percent'")
+    if value is not None:
+        frappe.db.sql("insert into `tabSingles` (doctype, field, value) values ('PARIS Settings', 'discount_floor_cost_percent', %s)", (str(value),))
+    frappe.clear_document_cache("PARIS Settings", "PARIS Settings")
+    frappe.db.commit()
+
+
 def run():
     from paris_erp import access_control as AC
     st0 = AC._stepup_needed
+    raw = frappe.db.sql("select value from `tabSingles` where doctype='PARIS Settings' and field='discount_floor_cost_percent'")
+    _floor_setting(100)                 # the floor is the cost itself for this run (review 29 Dec, finding 13); restored below
     try:
         _run()
     finally:
         frappe.db.rollback()
         frappe.set_user("Administrator")
         AC._stepup_needed = st0
-        frappe.db.commit()
+        _floor_setting(raw[0][0] if raw else None)
+        _info("floor setting restored")
 
 
 def _run():
@@ -229,6 +240,7 @@ def _run():
         v.update(kw)
         return as_user(user, lambda: frappe.get_doc(v).insert().name)
 
+    before_any = frappe.utils.now()
     check("a_system_manager_cannot_make_a_promotion", lambda: refused(lambda: promo(U["sysmgr"], item_groups=[{"item_group": G1}]), "OWNER_ONLY"))
     PJ = promo(OWNER, item_groups=[{"item_group": G1}], branch=WA)
     PI = promo(OWNER, percent=40, items=[{"item_code": I2}])
@@ -243,6 +255,14 @@ def _run():
     check("another_branchs_and_a_later_promotion_do_not_apply", lambda: (by[I3]["price"] == 100 and not by[I3].get("promotion"), str(by.get(I3))[:160]))
     check("under_the_floor_the_regular_price_stays", lambda: (by[IF]["price"] == 100 and not by[IF].get("promotion"), str(by.get(IF))[:160]))
     check("the_floor_is_not_sent", lambda: ("95" not in json.dumps(by[IF]) and "floor" not in json.dumps(boot["items"][:5]).lower(), ""))
+    prof = frappe.get_doc("POS Profile", PA)
+    from paris_erp import promotions as PROMO
+    then = PROMO.apply(prof, {I2: 100.0}, today, as_of=before_any)[0]
+    check("an_offline_sale_made_before_a_promotion_existed_keeps_the_regular_price", lambda: (then.get(I2) == 100, str(then)))
+    ch = PROMO.changed_codes(prof, before_any)
+    check("a_till_reading_since_before_sees_the_promoted_items_again", lambda: (I1 in ch and I2 in ch and IF not in ch, str(sorted(ch))[:200]))
+    got = as_user(U["sysmgr"], lambda: frappe.client.get("PARIS Promotion", PJ))
+    check("nobody_reads_the_fixed_list_or_the_floor_note", lambda: ("eligible" not in got and "under_floor_note" not in got, str(sorted(got))[:200]))
     PJ2 = promo(OWNER, percent=35, items=[{"item_code": I1}])
     frappe.db.commit()
     by2 = {r["item_code"]: r for r in as_user(U["cashier"], lambda: P.bootstrap(PA))["items"]}
@@ -253,6 +273,13 @@ def _run():
              "payments": [{"mode_of_payment": "Cash", "amount": pay}]}
         return as_user(U["cashier"], lambda: P.submit_invoice(json.dumps(p)))
 
+    def sell_shown(item, shown, pay):
+        p = {"client_uuid": str(uuid.uuid4()), "pos_profile": PA, "items": [{"item_code": item, "qty": 1, "discount_percentage": 0, "price": shown}],
+             "payments": [{"mode_of_payment": "Cash", "amount": pay}]}
+        return as_user(U["cashier"], lambda: P.submit_invoice(json.dumps(p)))
+
+    check("a_screen_still_showing_the_regular_price_is_told_to_read_again", lambda: raises(lambda: sell_shown(I2, 100, 100), "PROMO_PRICE_CHANGED"))
+    frappe.db.rollback()
     r = sell(I2, 60)
     name = r["invoice"]
     line = frappe.get_all("Sales Invoice Item", filters={"parent": name}, fields=["rate", "price_list_rate", "paris_promotion", "paris_regular_price"])

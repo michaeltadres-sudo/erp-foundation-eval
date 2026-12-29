@@ -581,7 +581,7 @@ def run():
         frappe.db.commit()
         set_no_receipt(None)
     # ---------------------------------------------------------------- D-146: the branch's monthly expense budget
-    budget = None
+    budget, bud_rules = None, []
     try:
         def set_budget(v, alert=80, reason=None):
             def go():
@@ -614,15 +614,25 @@ def run():
         e4 = rec(U["mgr_b"], branch=wb, category=BUD, amount=10)
         frappe.db.commit()
         check("a_waiting_one_counts_so_a_small_split_also_waits", lambda: (e4["status"] == "Pending Approval", str(e4)))
+        check("the_expense_past_the_budget_is_marked", lambda: (cint(get(e3["name"], "over_budget")) == 1, str(get(e3["name"], "over_budget"))))
+        bud_rules.append(owner_rule(OWNER, U["acc"], "EXP-APPROVE", "Grant"))          # a chain-wide accountant the owner lets approve
+        frappe.db.commit()
+        check("a_granted_approver_cannot_approve_past_the_budget", lambda: refused(lambda: act(U["acc"], "approve", e3["name"]), "OWNER_ONLY"))
+        check("the_owner_approves_past_the_budget", lambda: (act(OWNER, "approve", e3["name"]) is not None and get(e3["name"], "status") == "Posted", get(e3["name"], "status")))
+        frappe.db.commit()
         set_budget(0)
         frappe.db.commit()
         e5 = rec(U["mgr_b"], branch=wb, category=BUD, amount=10)
         frappe.db.commit()
         check("a_budget_of_zero_is_no_budget", lambda: (e5["status"] == "Posted", str(e5)))
-        check("only_the_owner_deletes_a_budget", lambda: as_user(U["sysmgr"], lambda: refused(lambda: frappe.delete_doc("PARIS Expense Budget", budget))))
+        check("a_budget_is_never_deleted", lambda: raises(lambda: as_user(OWNER, lambda: frappe.delete_doc("PARIS Expense Budget", budget)), "EXPENSE_LOCKED"))
+        frappe.db.rollback()
     finally:
         if budget and frappe.db.exists("PARIS Expense Budget", budget):
-            as_user(OWNER, lambda: frappe.delete_doc("PARIS Expense Budget", budget))
+            set_budget(0)                      # no budget again (a budget row is never deleted: review 29 Dec, finding 12)
+            frappe.db.commit()
+        for n in bud_rules:
+            as_user(OWNER, lambda n=n: frappe.delete_doc("PARIS Permission Rule", n, ignore_permissions=True))
             frappe.db.commit()
     # ---------------------------------------------------------------- D-036: a non-owner System Manager with an owner designated
     had_owner = OW.owner_account()

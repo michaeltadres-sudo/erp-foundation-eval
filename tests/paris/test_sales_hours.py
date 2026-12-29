@@ -62,3 +62,9 @@ def test_the_page_and_the_menu():
     menu = (APP / "menu_logic.py").read_text(encoding="utf-8")
     line = [x for x in menu.splitlines() if '"paris-sales-hours"' in x][0]
     assert '"reports", "s"' in line and "(O,)" in line
+
+
+def test_an_offline_sale_counts_at_the_hour_it_was_made():
+    # review 29 Dec (D-146, finding 11): a synced offline sale's posting time is the sync time; its own hour is paris_offline_created_at
+    g = SH[SH.index("def get_sales_by_hour("):]
+    assert "paris_offline_created_at" in g and "coalesce(" in g

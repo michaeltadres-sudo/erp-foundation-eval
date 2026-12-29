@@ -50,3 +50,30 @@ def test_the_expense_is_weighed_against_the_budget():
     b = EXP[EXP.index("def _budget_state("):]
     b = b[:b.index("\n\n\n")]
     assert "for update" in b and "'Pending Approval'" in b and "'Posted'" in b and "budget_state(" in b
+    # review 29 Dec (D-146, finding 1): the month total is itself a locking read, or under REPEATABLE READ the second of two expenses recorded
+    # at the same moment would read the snapshot from before the first one was committed
+    total = b[b.index("held = "):]
+    assert total.index("for update") < total.index("budget_state(")
+    m = EXP[EXP.index("def _month_auto_total("):]
+    assert "for update" in m[:m.index("\n\n\n")]
+
+
+def test_an_expense_past_the_budget_waits_for_the_owner_himself():
+    # review 29 Dec (D-146, finding 2): marked by the server, and a granted approver is refused, as for an expense without a photo
+    import json as _json
+    meta = _json.loads((APP / "paris_erp/doctype/paris_branch_expense/paris_branch_expense.json").read_text(encoding="utf-8"))
+    f = {x["fieldname"]: x for x in meta["fields"]}
+    assert f["over_budget"]["fieldtype"] == "Check" and f["over_budget"].get("read_only") == 1
+    assert '"over_budget"' in EXP[EXP.index("CONTROLLED = "):EXP.index("CONTROLLED = ") + 300]
+    ap = EXP[EXP.index("def approve("):]
+    ap = ap[:ap.index("\n\n\n")]
+    assert "cint(doc.over_budget)" in ap and "OWNER_ONLY" in ap
+    ai = EXP[EXP.index("def after_insert("):EXP.index("def _month_auto_total(")]
+    assert "over_budget=1" in ai
+
+
+def test_a_budget_is_never_deleted():
+    # review 29 Dec (D-146, finding 12): a budget is set to 0 with a reason, never deleted without one
+    t = EXP[EXP.index("def on_trash_budget("):]
+    t = t[:t.index("\n\n\n")]
+    assert "EXPENSE_LOCKED" in t

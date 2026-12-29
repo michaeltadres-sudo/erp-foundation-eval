@@ -126,7 +126,8 @@ def _run():
     frappe.get_doc({"doctype": "Item Price", "price_list": buy, "item_code": items["new"], "price_list_rate": 7.77}).insert(ignore_permissions=True)
     old = frappe.db.get_value("Item Price", {"price_list": sell, "item_code": items["old"]})
     long_ago = str(add_days(getdate(), -40)) + " 10:00:00"
-    frappe.db.sql("update `tabItem Price` set creation = %s, modified = %s where name = %s", (long_ago, long_ago, old))   # test fixture: a price set 40 days ago
+    frappe.db.sql("update `tabItem Price` set creation = %s, modified = %s, valid_from = %s where name = %s",
+                  (long_ago, long_ago, long_ago[:10], old))   # test fixture: a price set 40 days ago (ERPNext fills valid_from with that day)
     frappe.db.commit()
 
     ok, r = attempt(mgr, lambda: PL.price_change_rows(wh["A"]))

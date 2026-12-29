@@ -45,6 +45,9 @@ def test_which_promotion_applies():
     f = promo(name="F", percent=70, all_items=1, enabled=0)             # off
     ps = [a, b, c, e, f]
     assert L.best(ps, "V1", "MODEL-1", {"Jackets", "Men"}, day, "W1")["name"] == "B"          # the biggest, never added
+    t1 = promo(name="zz", percent=30, all_items=1, creation="2026-12-01 10:00:00")
+    t2 = promo(name="aa", percent=30, all_items=1, creation="2026-12-02 10:00:00")
+    assert L.best([t2, t1], "X", None, set(), day, "W1")["name"] == "zz"                   # a tie: the older promotion (review finding 10)
     assert L.best(ps, "V2", None, {"Jackets"}, day, "W1")["name"] == "A"
     assert L.best(ps, "X", None, set(), day, "W1") is None
     assert L.best(ps, "X", None, set(), day, "W2")["name"] == "C"
@@ -80,6 +83,7 @@ def test_a_started_promotion_is_locked_but_can_end():
     assert L.problems(dict(before, valid_until=today), before, today) == []                      # ends tonight
     assert L.problems(dict(before, valid_until=D(2026, 12, 28)), before, today) == ["PROMO_PAST"]
     assert L.problems(dict(before, valid_until=D(2027, 1, 15)), before, today) == []             # longer is fine
+    assert L.problems(dict(before, valid_until=D(2027, 6, 1)), before, today) == ["PROMO_TOO_LONG"]   # but never past the limit (finding 8)
     nxt = promo(groups=["G"], valid_from=D(2027, 1, 5), valid_until=D(2027, 1, 9))
     assert L.problems(dict(nxt, percent=10), nxt, today) == []                                   # not started yet: free to change
     assert L.started(before, today) and not L.started(nxt, today)
@@ -116,5 +120,46 @@ def test_the_till_prices_with_the_promotion():
 def test_the_floor_is_never_sent_and_holds():
     a = PR[PR.index("def apply("):]
     a = a[:a.index("\n\n\n")]
-    assert "floors(" in a and "L.price(" in a
+    assert "L.price(" in a          # review 29 Dec (finding 4): the floor is applied when the owner saves it (_eligible), not at the sale
+    assert "_floor_map(" in PR[PR.index("def _eligible("):]
     assert "floor" not in json.dumps({"k": "regular_price"})        # what the till receives: the price, the regular price, the promotion
+
+
+# ---------------------------------------------------------------- review 29 Dec (D-146), findings 3, 4, 7, 9
+def test_the_items_and_their_floor_are_decided_when_the_owner_saves():
+    # finding 4: the floor (cost) moves with every receipt; the till and the sale must agree all day, so the items a promotion lowers are fixed
+    # when it is saved (before it starts): those under their floor then are left out, per branch; the list is never readable by anyone
+    meta = json.loads((DT / "paris_promotion.json").read_text(encoding="utf-8"))
+    f = {x["fieldname"]: x for x in meta["fields"]}
+    assert f["eligible"]["fieldtype"] == "Long Text" and f["eligible"].get("permlevel") == 2 and f["eligible"].get("read_only") == 1
+    assert not any(int(r.get("permlevel") or 0) >= 1 for r in meta["permissions"])          # nobody reads it through the desk or the API
+    assert f["under_floor_note"].get("permlevel") == 2
+    assert {r["role"] for r in meta["permissions"]} == {"System Manager"}                     # finding 7: no branch-manager read
+    v = PR[PR.index("def validate("):PR.index("def on_update(")]
+    assert "_eligible(" in v and "L.started(" in v
+    a = PR[PR.index("def apply("):]
+    a = a[:a.index("\n\n\n")]
+    assert "eligible" in a and "floors(" not in a                                             # no live floor at the sale
+
+
+def test_an_offline_sale_gets_only_a_promotion_that_existed_when_it_was_made():
+    # finding 3: a promotion made at 3 PM that starts today does not reprice an offline sale of 1 PM
+    a = PR[PR.index("def apply("):]
+    assert "as_of" in a[:a.index("\n\n\n")]
+    b = POS[POS.index("def _build_and_submit("):POS.index("def _credit_excess(")]
+    assert "as_of=when if offline else None" in b
+    d = POS[POS.index("def _review_draft("):] if "def _review_draft(" in POS else POS[POS.index("draft_sp = sales_team.draft_people("):]
+    assert "as_of=when" in d[:4000] and "\"paris_promotion\"" in d[:4000] and "\"paris_regular_price\"" in d[:4000]       # finding 9
+
+
+def test_a_stale_till_price_on_a_promoted_item_is_refused_online():
+    # the till read its prices before a promotion started or ended: online it is told to read them again, never charged another price silently
+    b = POS[POS.index("def _build_and_submit("):POS.index("def _credit_excess(")]
+    assert "PROMO_PRICE_CHANGED" in b and "touched" in b
+
+
+def test_a_desk_draft_priced_by_a_promotion_is_not_a_discount():
+    # finding 9: discounts.measure compares a desk line with the price list; a line priced by a promotion valid on its day is not a discount
+    ds = (APP / "discounts.py").read_text(encoding="utf-8")
+    m = ds[ds.index("def measure("):]
+    assert "paris_promotion" in m[:m.index("\n\n\n")] if "\n\n\n" in m else "paris_promotion" in m
