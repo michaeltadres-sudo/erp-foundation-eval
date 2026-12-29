@@ -101,3 +101,10 @@ def test_the_managers():
     assert all(m["name_ar"] for m in t.MANAGERS)
     learning = {m["id"] for m in t.MANAGERS if m.get("learning")}
     assert learning == {"customers", "marketing", "growth"}                      # choice 6 «تحت التدريب»
+
+
+def test_review_1_the_screen_keeps_every_card():
+    # review 1 #1: the 2-per-manager cap is for the morning message's top 3, never for the screen
+    t = L()
+    cards = [{"name": f"c{i}", "check_id": "EX2", "manager": "executive", "severity": "High", "amount": 0, "first_seen": "2026-12-01"} for i in range(6)]
+    assert len(t.rank(cards, 500, per_manager=None)) == 6 and len(t.rank(cards, 3)) == 2

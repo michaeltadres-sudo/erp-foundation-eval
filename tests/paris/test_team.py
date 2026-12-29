@@ -89,3 +89,28 @@ def test_the_owners_actions():
 def test_nothing_is_sent_in_this_step():
     for bad in ("PARIS WhatsApp Message", "webpush", "sendmail("):
         assert bad not in PY and bad not in CH, bad
+
+
+def test_review_1_fixes():
+    ov = _fn(PY, "overview")
+    assert "per_manager=None" in ov                                       # 1: every open card on the screen
+    assert "now_datetime()" in _fn(PY, "_ctx") and "now_datetime()" in _fn(PY, "validate_settings")      # 2: the documents' own clock
+    vs = _fn(PY, "validate_settings")
+    assert "team_started_on" in vs and "before" in vs and ("get_single_value" in vs or "_setting(" in vs)     # 3: never moved by hand
+    ex1 = _fn(CH, "ex1")
+    assert '!= "ok"' in ex1 and "LIMIT" in ex1                                    # 4: any source not read fully is incomplete
+    assert "snooze_until" in ov and "_wake_snoozed(" in _fn(PY, "run_round")                              # 5: a snooze hides the card until its end
+    rr = _fn(PY, "run_round")
+    assert "round_key" in rr and "IntegrityError" in rr and rr.index("frappe.db.commit()") < rr.index("_done_today(")   # 7: one round a day
+    run = _dt("paris_team_run")
+    assert {x["fieldname"]: x for x in run["fields"]}["round_key"].get("unique") == 1
+    assert "DRL.sales_block(" in CH and "_drawer_amount(" in CH                                           # 8: the daily report's figures
+    assert 'queue="long"' in _fn(PY, "scheduled")                                                        # 10
+    assert '"select"' in _fn(PY, "team_permission")
+
+
+def test_review_1_the_runtime_designates_an_owner():
+    rt = (pathlib.Path(__file__).resolve().parent / "team_runtime_attacks.py").read_text(encoding="utf-8")
+    assert "OW.owner_account = lambda" in rt and "if OW.owner_account():" not in rt
+    for route in ("frappe.client.get_list", "frappe.desk.reportview.get", "frappe.desk.reportview.export_query"):
+        assert route in rt, route

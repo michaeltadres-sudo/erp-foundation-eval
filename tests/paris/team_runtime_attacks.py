@@ -163,7 +163,17 @@ def _run():
     from paris_erp import team_checks as TC
 
     AC._stepup_needed = lambda *a, **k: False
-    OWNER = OW.owner_account() or "Administrator"
+    # review 1 #6: a TEST owner is designated for this run (restored after), so Administrator is a D-036 account here and every route is tried
+    OWNER = make_user("owner", ["System Manager", "Accounts Manager"])
+    oa0 = OW.owner_account
+    OW.owner_account = lambda: OWNER
+    try:
+        _body(OWNER, OW, T, TC)
+    finally:
+        OW.owner_account = oa0
+
+
+def _body(OWNER, OW, T, TC):
     U = {"sysmgr": make_user("sysmgr", ["System Manager"]), "mgr": make_user("mgr", ["PARIS Branch Manager", "Stock User"]),
          "cashier": make_user("cashier", ["PARIS Cashier"])}
     WA = make_warehouse("A")
@@ -229,6 +239,10 @@ def _run():
     a2 = as_user(OWNER, lambda: T.act(c_ex, "mine", "new"))          # the second tap saw the old state
     frappe.db.commit()
     check("two_taps_the_second_gets_the_card_as_it_is", lambda: (a1["changed"] and not a2["changed"] and a2["card"]["state"] == "seen", f"{a1} {a2}"))
+    c_ri = mine("RI4")[0].name
+    as_user(OWNER, lambda: T.act(c_ri, "snooze", "new", None, 1))
+    frappe.db.commit()
+    check("a_snoozed_card_leaves_the_screen_until_its_day", lambda: (c_ri not in [c["name"] for c in as_user(OWNER, lambda: T.overview())["cards"]], ""))
     check("each_change_is_in_the_history", lambda: (bool(frappe.get_all("PARIS Team Card Event", filters={"card": c_ex, "event": "seen"})), ""))
 
     # one failing check: failed, closes nothing, hides nothing
@@ -265,6 +279,11 @@ def _run():
     check("a_closed_one_off_fact_never_comes_back", lambda: (len(mine("ST1")) == 1, str(mine("ST1"))))
 
     # who
+    morning = T.run_round("morning")
+    again = T.run_round("morning")
+    frappe.db.commit()
+    check("the_morning_round_runs_once_a_day", lambda: (again.get("skipped") == "done" and frappe.db.count("PARIS Team Run", {"round": "morning",
+                                                        "day": frappe.utils.getdate(), "check_id": "_round"}) == 1, f"{morning.get('state')} {again}"))
     for who in ("sysmgr", "mgr", "cashier"):
         check(f"{who}_reads_no_card", lambda who=who: (not as_user(U[who], lambda: frappe.get_list("PARIS Team Card", pluck="name"))
                                                       and not as_user(U[who], lambda: frappe.get_list("PARIS Team Run", pluck="name")), ""))
@@ -273,9 +292,15 @@ def _run():
     check("a_card_by_hand_is_refused", lambda: raises(lambda: frappe.get_doc({"doctype": "PARIS Team Card", "check_id": "EX1", "headline": "x",
                                                                                 "open_key": f"x{TAG}"}).insert(ignore_permissions=True), "TEAM_LOCKED"))
     check("a_card_is_never_deleted", lambda: raises(lambda: frappe.get_doc("PARIS Team Card", c_ex).run_method("on_trash"), "TEAM_LOCKED"))
-    if OW.owner_account():
-        check("d036_administrator_refused_at_the_route", lambda: refused(lambda: T.refuse_request("Administrator", f"/api/resource/PARIS Team Card/{c_ex}", {}), "COMPANY_FIGURES"))
-        check("d036_administrator_refused_by_method", lambda: refused(lambda: T.refuse_request("Administrator", "/api/method/paris_erp.team.overview", {}), "COMPANY_FIGURES"))
+    routes = [(f"/api/resource/PARIS Team Card/{c_ex}", {}), ("/api/resource/PARIS Team Run", {}), ("/api/method/paris_erp.team.overview", {}),
+              ("/api/method/frappe.client.get_list", {"doctype": "PARIS Team Card"}), ("/api/method/frappe.client.get", {"doctype": "PARIS Team Card", "name": c_ex}),
+              ("/api/method/frappe.desk.reportview.get", {"doctype": "PARIS Team Card Event"}),
+              ("/api/method/frappe.desk.reportview.export_query", {"doctype": "PARIS Team Card"}), ("/app/paris-team", {})]
+    for path, fd in routes:
+        check("d036_administrator_refused_" + path.split("/")[-1].replace(".", "_").replace(" ", "_")[:40],
+              lambda path=path, fd=fd: refused(lambda: T.refuse_request("Administrator", path, fd), "COMPANY_FIGURES"))
+    check("the_owner_passes_the_route", lambda: (T.refuse_request(OWNER, "/api/method/paris_erp.team.overview", {}) is None, ""))
+    check("a_d036_system_manager_cannot_overview", lambda: refused(lambda: as_user("Administrator", lambda: T.overview()), "OWNER_ONLY"))
     check("the_morning_time_is_checked", lambda: raises(lambda: T.validate_settings(frappe._dict(get=lambda k: "06:00" if k == "team_round_time" else 0)), "BAD_PAYLOAD"))
     check("nothing_is_sent", lambda: ((frappe.db.count("PARIS WhatsApp Message") if frappe.db.exists("DocType", "PARIS WhatsApp Message") else 0) == wa_, ""))
     _info(json.dumps({"cards": frappe.db.count("PARIS Team Card", {"branch": WA})}))
