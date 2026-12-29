@@ -263,10 +263,16 @@ def _run():
         _out("closing_reason_cashier_cannot_write_it_after_submit", not ok and "SHIFT_STATE" in d, d)
         ok, d = write_reason(OWNER, target)
         _out("closing_reason_owner_still_writes_it_after_submit", ok, d)
-        AM = make_user("am", ["Accounts Manager"])
+        # D-072 (29 Dec, run 52534463500): a plain Accounts Manager has no ERPNext role permission on POS Closing Entry at all (only System
+        # Manager and Sales Manager), so the check asked for something the desk never allowed. What the guard must do: let an exception role
+        # through (Accounts Manager with Sales Manager, who has the doctype), and refuse a Sales Manager alone (the doctype, no exception role).
+        AM = make_user("am", ["Accounts Manager", "Sales Manager"])
+        SM = make_user("sm", ["Sales Manager"])
         frappe.db.commit()
         ok, d = write_reason(AM, target)
         _out("closing_reason_accounts_manager_still_writes_it_after_submit", ok, d)
+        ok, d = write_reason(SM, target)
+        _out("closing_reason_sales_manager_without_an_exception_role_refused", not ok and "SHIFT_STATE" in d, d)
         stored = frappe.db.get_value("POS Closing Entry", target, G.REASON_FIELD)
         _out("closing_reason_nothing_stored_by_the_attempts", not (stored or "").startswith("TEST closing reason"), f"stored={_clean(stored, 80)}")
 
