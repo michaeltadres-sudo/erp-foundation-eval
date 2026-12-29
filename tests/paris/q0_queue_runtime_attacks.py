@@ -20,6 +20,9 @@ try:
         info(f"queue_{q.name.split(':')[-1]}", f"count={q.count} failed={q.failed_job_registry.count} started={q.started_job_registry.count} top={top}")
     ws = get_workers()
     info("workers", f"{len(ws)} " + str(sorted({(w.name.split('.')[0], tuple(q.name.split(':')[-1] for q in w.queues), w.state) for w in ws})[:20]))
+    for w in ws:
+        j = w.get_current_job()
+        info("worker_now_" + w.name.split('.')[0][:8], (j.func_name, str(j.started_at), (j.kwargs or {}).get("method") or (j.kwargs or {}).get("job_name")) if j else None)
 except Exception as e:  # noqa: BLE001
     info("diagnostics_not_read", f"{type(e).__name__}: {e}")
 '''
