@@ -230,6 +230,8 @@ def _run():
     receive(WA, [(I1, 50)])
     E = {"seller": make_employee("SELLER", U["seller"]), "mgr_a": make_employee("MGRA", U["mgr_a"]), "other": make_employee("OTHER")}
     sp = as_user(OWNER, lambda: ST.save_sales_person(f"TEST PAY seller {TAG}", WA, user=U["seller"]))["name"]
+    # review 1 #4: the commission is F5's, from the salesperson's own rule (here 1 EGP a piece)
+    as_user(OWNER, lambda: ST.set_commission_rule(sp, "Per Piece", 1, f"TEST PAY {TAG} one pound for every piece sold"))
     open_shift(U["cashier"], PA)
     frappe.db.commit()
     month = nowdate()[:7]
@@ -238,11 +240,17 @@ def _run():
         return as_user(user, lambda: frappe.get_doc({"doctype": "PARIS Pay Rate", "employee": emp, "monthly_salary": salary, "from_month": from_month,
                                                     "reason": f"TEST PAY {TAG} the salary of this employee {secrets.token_hex(2)}"}).insert().name)
 
-    check("only_the_owner_sets_a_salary", lambda: refused(lambda: rate(U["acc"], E["seller"], 9999), "OWNER_ONLY"))
+    check("only_the_owner_sets_a_salary", lambda: refused(lambda: rate(U["acc"], E["seller"], 9999)))      # create permission first (review 1 #7)
     R1 = rate(OWNER, E["seller"], 4000)
     frappe.db.commit()
     check("the_salary_is_logged", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"event": "pay_rate_set", "reference_name": R1}, limit=1)))
-    check("a_salary_is_never_deleted", lambda: raises(lambda: as_user(OWNER, lambda: frappe.delete_doc("PARIS Pay Rate", R1)), "PAY_LOCKED"))
+    check("the_log_carries_no_amount", lambda: ("4000" not in (frappe.db.get_value("PARIS Audit Log", {"event": "pay_rate_set", "reference_name": R1}, "details") or ""), ""))
+    check("a_salary_is_never_deleted", lambda: raises(lambda: frappe.get_doc("PARIS Pay Rate", R1).run_method("on_trash"), "PAY_LOCKED"))
+    check("a_salary_is_never_deleted_by_the_desk", lambda: raises(lambda: as_user(OWNER, lambda: frappe.delete_doc("PARIS Pay Rate", R1))))
+    if OW.owner_account():
+        check("d036_administrator_is_refused_at_the_route", lambda: refused(lambda: PY.refuse_request("Administrator", f"/api/resource/PARIS Pay Rate/{R1}", {}), "COMPANY_FIGURES"))
+        check("d036_administrator_is_refused_by_a_method", lambda: refused(lambda: PY.refuse_request("Administrator", "/api/method/frappe.client.get",
+                                                                                                    {"doctype": "PARIS Pay Rate", "filters": "{}"}), "COMPANY_FIGURES"))
     frappe.db.rollback()
 
     for _ in range(3):
@@ -266,6 +274,7 @@ def _run():
     as_user(OWNER, lambda: PY.decide_adjustment(B1["name"], 1))
     as_user(OWNER, lambda: PY.decide_adjustment(B2["name"], 1))
     B3 = adj(U["acc"], E["seller"], "Bonus", 1000)
+    frappe.db.commit()          # review 1 #6: the rollback below must not undo the two approvals and B3
     check("a_rejection_needs_a_reason", lambda: raises(lambda: as_user(OWNER, lambda: PY.decide_adjustment(B3["name"], 0, ""))))
     frappe.db.rollback()
     as_user(OWNER, lambda: PY.decide_adjustment(B3["name"], 0, f"TEST PAY {TAG} not this month, maybe the next"))
@@ -287,6 +296,10 @@ def _run():
     body = (frappe.response.get("filecontent") or b"").decode("utf-8")
     check("a_system_manager_reads_no_salary_through_the_desk", lambda: (not as_user(U["sysmgr"], lambda: frappe.get_list("PARIS Pay Rate", pluck="name")), ""))
     check("the_owner_reads_the_salaries", lambda: (R1 in as_user(OWNER, lambda: frappe.get_list("PARIS Pay Rate", pluck="name")), ""))
+    check("a_branch_manager_reads_no_salary_through_the_desk", lambda: (not as_user(U["mgr_a"], lambda: frappe.get_list("PARIS Pay Rate", pluck="name")), ""))
+    check("the_owner_sees_the_pending_list", lambda: (isinstance(as_user(OWNER, lambda: PY.pending_adjustments()), list), ""))
+    check("the_accountant_does_not_see_the_pending_list", lambda: refused(lambda: as_user(U["acc"], lambda: PY.pending_adjustments()), "OWNER_ONLY"))
+    check("a_bad_approve_value_is_refused", lambda: raises(lambda: as_user(OWNER, lambda: PY.decide_adjustment(B1["name"], "maybe", why()))))
     check("the_csv_has_the_rows", lambda: (f"TEST PAY SELLER {TAG}" in body and "4000" in body, body[:120]))
 
 try:
