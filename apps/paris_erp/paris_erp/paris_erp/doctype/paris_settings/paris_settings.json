@@ -170,7 +170,11 @@
   "exchange_section",
   "exchange_window_days",
   "exchange_offline_limit",
-  "exchange_cash_limit"
+  "exchange_cash_limit",
+  "receipt_section",
+  "receipt_policy",
+  "receipt_logo",
+  "receipt_width"
  ],
  "fields": [
   {
