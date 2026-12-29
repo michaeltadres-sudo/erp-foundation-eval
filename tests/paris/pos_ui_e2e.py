@@ -934,6 +934,92 @@ def U18f_layout_350_390_1366_bar_does_not_cover_hassal(pg):
     R.check("U18f_layout_350_390_1366_bar_does_not_cover_hassal", out, {"1366": ([], 0), "350": ([], 0), "390": ([], 0)})
 
 
+C128 = ("212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 "
+        "223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 "
+        "132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 "
+        "331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 "
+        "241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 "
+        "131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112").split(" ")
+
+
+def code128_widths(text):
+    """Code 128 bar/space widths: digits in code set C (pairs; an odd last digit in set B), anything else in set B."""
+    if text.isdigit():
+        even = text[:len(text) - len(text) % 2]
+        vals = [105] + [int(even[i:i + 2]) for i in range(0, len(even), 2)]
+        if len(text) % 2:
+            vals += [100, ord(text[-1]) - 32]
+    else:
+        vals = [104] + [ord(c) - 32 for c in text]
+    vals.append(sum(v * (i or 1) for i, v in enumerate(vals)) % 103)
+    vals.append(106)
+    return "".join(C128[v] for v in vals)
+
+
+def barcode_y4m(text, path, w=640, h=480, module=2, frames=30):
+    """A still video for Chromium's fake camera: the barcode, black on white, in the middle of the frame (Y4M, 4:2:0)."""
+    widths = [int(c) for c in code128_widths(text)]
+    run = []
+    bar = True
+    for n in widths:
+        run += [bar] * (n * module)
+        bar = not bar
+    x0 = (w - len(run)) // 2
+    row = bytearray([235]) * w
+    for i, b in enumerate(run):
+        if b:
+            row[x0 + i] = 16
+    white = bytearray([235]) * w
+    y = b"".join(bytes(row) if h // 3 <= r < 2 * h // 3 else bytes(white) for r in range(h))
+    uv = bytes([128]) * ((w // 2) * (h // 2))
+    with open(path, "wb") as f:
+        f.write(f"YUV4MPEG2 W{w} H{h} F10:1 Ip A1:1 C420jpeg\n".encode())
+        for _ in range(frames):
+            f.write(b"FRAME\n" + y + uv + uv)
+    return len(run), x0
+
+
+@step
+def U18g_phone_camera_scan(pg):
+    """Selling from the phone (owner 26 Dec): the cashier taps the camera button by the search box and the phone's camera reads the piece's
+    barcode into the invoice, the same way a scanner gun does. Chromium's fake camera shows a still barcode; the line must be the piece's, once.
+    NOT TESTED here: a real phone camera, light, focus, a crumpled tag."""
+    sku = pick_variant("TEST-M09", USED)
+    code = BARCODE[sku]
+    vid = "/tmp/paris_cam_barcode.y4m"
+    span, x0 = barcode_y4m(code, vid)
+    info(f"camera barcode {code} {span}px at x={x0}")
+    br = pg.context.browser.browser_type.launch(args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
+                                                      f"--use-file-for-fake-video-capture={vid}"])
+    try:
+        ctx = br.new_context(viewport=PHONE, is_mobile=True, has_touch=True, device_scale_factor=2, locale="ar-EG", timezone_id="Africa/Cairo",
+                             permissions=["camera"])
+        ph = ctx.new_page()
+        ph.set_default_timeout(T)
+        ph.on("pageerror", lambda e: print(f"INFO paris_pos_ui camera pageerror: {str(e)[:400]}", flush=True))
+        r = ctx.request.post(BASE + "/api/method/login", form={"usr": CASHIER, "pwd": PW})
+        info(f"camera login http {r.status}")
+        ph.goto(BASE + PAGE)
+        ph.wait_for_selector("#pp-root[data-ready='1']", timeout=60000)
+        R.check("U18g_camera_button_fits", (overflow(ph), off_screen(ph, ["#pp-cam-btn"])), (0, []))
+        ph.click("#pp-cam-btn")
+        ph.wait_for_selector(".barcode-scanner", timeout=T)
+        title = ph.evaluate("() => (document.querySelector('.modal.show .modal-title') || {}).textContent || ''")
+        try:
+            ph.wait_for_selector(f"#pp-cart .pp-line[data-item='{sku}']", timeout=45000)
+        except Exception:  # noqa: BLE001
+            pass
+        shot(ph, "18g_camera")
+        page_text(ph, "U18g_camera")
+        got = [(x["item"], x["qty"]) for x in lines(ph)]
+        english = ph.evaluate("() => [...document.querySelectorAll('.barcode-scanner, .modal.show .modal-title')].map(e => e.innerText).join(' ')")
+        R.check("U18g_phone_camera_scan", (got, title.strip(), [w for w in ("Scan", "Zoom", "Keep", "Flash", "Camera") if w in english]),
+                ([(sku, 1)], "امسح الباركود", []))
+        ctx.close()
+    finally:
+        br.close()
+
+
 @step
 def U19_close_shift(pg):
     """Blind count (owner decision D-025 #6): the closing screen asks for the counted cash first and shows no expected
