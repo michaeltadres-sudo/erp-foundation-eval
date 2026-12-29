@@ -1107,7 +1107,7 @@ ${(mine.branches_without || []).map((b) => `<button class="pp-btn pp-big pp-owne
 <main class="pp-main">
   <section class="pp-sell">
     <div class="pp-sum"><div class="pp-sum-total"><span>الإجمالي</span><b id="pp-sum-total">0</b></div><div class="pp-sum-sub" id="pp-sum-sub"></div></div>
-    <div class="pp-searchbox"><input id="pp-search" type="search" autocomplete="off" placeholder="امسح الباركود أو ابحث بالاسم أو الكود"><div id="pp-results"></div></div>
+    <div class="pp-searchbox"><button id="pp-cam-btn" class="pp-cam" type="button" title="امسح بالكاميرا" aria-label="امسح بالكاميرا"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg></button><input id="pp-search" type="search" autocomplete="off" placeholder="امسح الباركود أو ابحث بالاسم أو الكود"><div id="pp-results"></div></div>
     <button class="pp-linkbtn" id="pp-models-btn" aria-expanded="true" aria-controls="pp-models">أو اختار من القايمة</button>
     <div class="pp-models" id="pp-models"></div>
     <div class="pp-tabs" id="pp-tabs"></div>
@@ -1482,6 +1482,42 @@ ${
 			if (pin) pin.value = "";
 		}
 		return c;
+	}
+	// selling from the phone (owner 26 Dec): the camera reads a barcode the way a scanner gun does (Frappe's own scanner, nothing installed);
+	// every text the cashier sees is Arabic (trial remark 25 Dec), and a phone without https or a camera gets a clear line
+	function camScan() {
+		if (!window.isSecureContext || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+			return showMsg("ERROR", "الكاميرا محتاجة الموقع يفتح بأمان (https) وموبايل فيه كاميرا. استخدم البحث أو جهاز الباركود.");
+		}
+		if (!(frappe.ui && frappe.ui.Scanner)) return showMsg("ERROR", "مسح الكاميرا مش متاح في النسخة دي من البرنامج.");
+		const AR = { "Keep scanner open after scan": "خلي الكاميرا مفتوحة لقطعة كمان", Zoom: "تكبير", "Toggle Flash": "الفلاش" };
+		class PosScanner extends frappe.ui.Scanner {
+			show_error(err) {
+				const denied = err && err.name === "NotAllowedError";
+				const t = denied ? "الموبايل رفض فتح الكاميرا. افتح إذن الكاميرا للموقع من إعدادات المتصفح وجرب تاني." : "الكاميرا مافتحتش. جرب تاني أو استخدم البحث.";
+				if (this.$scan_area) this.$scan_area.html(`<div class="scanner-error text-muted" dir="rtl">${frappe.utils.escape_html(t)}</div>`);
+			}
+			setup_enhancements() {
+				super.setup_enhancements();
+				if (!this.$scan_area) return;
+				this.$scan_area.find("span, button").each(function () {
+					const k = ($(this).text() || "").trim();
+					if (AR[k]) $(this).text(AR[k]);
+					const ti = $(this).attr("title");
+					if (ti && AR[ti]) $(this).attr("title", AR[ti]);
+				});
+			}
+		}
+		S.cam = new PosScanner({
+			dialog: true,
+			multiple: false,
+			allow_keep_open: true,
+			on_scan: (r) => {
+				const t = r && (r.decodedText || (r.result && r.result.text));
+				if (t) onScan(t);
+			},
+		});
+		if (S.cam.dialog) S.cam.dialog.set_title("امسح الباركود");
 	}
 	async function onScan(code) {
 		code = String(code).trim();
@@ -3484,7 +3520,9 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 				S.sw.state = "registered";
 				S.sw.scope = reg.scope;
 				const send = (w) => {
-					const urls = [location.pathname, ...performance.getEntriesByType("resource").map((e) => e.name), "/api/method/frappe.desk.form.load.getdoctype?doctype=Page&with_parent=1"];
+					// the camera scanner's library too, so the camera still reads barcodes when the page reloads offline
+					const urls = [location.pathname, ...performance.getEntriesByType("resource").map((e) => e.name), "/api/method/frappe.desk.form.load.getdoctype?doctype=Page&with_parent=1",
+						"/assets/frappe/node_modules/html5-qrcode/html5-qrcode.min.js"];
 					document.querySelectorAll("script[src],link[rel=stylesheet][href],img[src]").forEach((e) => urls.push(e.src || e.href));
 					w.postMessage({ type: "paris-pos-precache", urls: [...new Set(urls)] });
 				};
@@ -3620,6 +3658,7 @@ ${e.status === "refused" ? `<button class="pp-btn pp-q-retry" data-retry="${esc(
 			}
 		});
 		R.querySelector("#pp-search").addEventListener("input", onSearchInput);
+		R.querySelector("#pp-cam-btn").addEventListener("click", camScan);
 		R.querySelector("#pp-search").addEventListener("keydown", (e) => {
 			if (e.key === "Escape") {
 				e.target.value = "";
