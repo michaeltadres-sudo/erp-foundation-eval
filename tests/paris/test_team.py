@@ -101,7 +101,7 @@ def test_review_1_fixes():
     assert '!= "ok"' in ex1 and "LIMIT" in ex1                                    # 4: any source not read fully is incomplete
     assert "_visible(" in ov and "snooze_until" in _fn(PY, "_visible") and "_wake_snoozed(" in _fn(PY, "run_round")                              # 5: a snooze hides the card until its end
     rr = _fn(PY, "run_round")
-    assert "round_key" in rr and "IntegrityError" in rr and rr.index("frappe.db.commit()") < rr.index("_done_today(")   # 7: one round a day
+    assert "round_key" in rr and "UniqueValidationError" in rr and rr.index("frappe.db.commit()") < rr.index("_done_today(")   # 7: one round a day
     run = _dt("paris_team_run")
     assert {x["fieldname"]: x for x in run["fields"]}["round_key"].get("unique") == 1
     assert "DRL.sales_block(" in CH and "_drawer_amount(" in CH                                           # 8: the daily report's figures

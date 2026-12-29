@@ -31,6 +31,7 @@
   "last_seen",
   "occurrences",
   "snooze_until",
+  "muted_on",
   "closed_on",
   "closed_by",
   "close_reason",
@@ -237,6 +238,12 @@
    "fieldname": "as_of",
    "fieldtype": "Datetime",
    "label": "وقت الحساب",
+   "read_only": 1
+  },
+  {
+   "fieldname": "muted_on",
+   "fieldtype": "Datetime",
+   "label": "اتكتم",
    "read_only": 1
   }
  ],

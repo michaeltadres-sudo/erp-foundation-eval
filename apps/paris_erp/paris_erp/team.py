@@ -13,7 +13,6 @@ import json
 
 import frappe
 from frappe import _
-from pymysql.err import IntegrityError
 from frappe.utils import add_to_date, cint, cstr, flt, get_datetime, getdate, now_datetime
 
 from paris_erp import clock
@@ -184,8 +183,9 @@ def run_round(kind="morning", force=False):
         try:
             claim = _insert({"doctype": RUN, "round": kind, "day": ctx["today"], "check_id": "_round", "manager": "", "started": ctx["as_of"],
                              "outcome": "incomplete", "complete": 0, "as_of": ctx["as_of"], "round_key": key})
-        except (frappe.UniqueValidationError, frappe.DuplicateEntryError, IntegrityError):
+        except frappe.UniqueValidationError:
             frappe.db.rollback()
+            frappe.local.message_log = []
             return {"skipped": "done"}
         _wake_snoozed(ctx["as_of"])
         results = []
@@ -194,9 +194,10 @@ def run_round(kind="morning", force=False):
                 results.append(_run_check(kind, m["id"], check_id, ctx))
         open_n = _open_count(ctx["as_of"])
         state = L.team_state(results, open_n)
+        ran = all(r["complete"] and r["outcome"] in ("ok", "cards") for r in results)
         with _writing():
-            frappe.db.set_value(RUN, claim.name, {"ended": now_datetime(), "cards": open_n, "complete": int(state != "could_not_check"),
-                                                  "outcome": "ok" if state == "all_fine" else ("cards" if state == "needs_you" else "incomplete")})
+            frappe.db.set_value(RUN, claim.name, {"ended": now_datetime(), "cards": open_n, "complete": int(ran),
+                                                  "outcome": ("cards" if open_n else "ok") if ran else "incomplete"})
         frappe.db.commit()
         return {"state": state, "results": results, "open": open_n}
     finally:
@@ -231,6 +232,8 @@ def _run_check(kind, manager, check_id, ctx):
                 keys.add(_upsert(c, ctx["as_of"]))
             _close_gone(check_id, res, keys, ctx["as_of"])
             out.update(outcome=res["outcome"], complete=bool(res["complete"]), cards=len(res["cards"]))
+        except frappe.QueryDeadlockError:
+            raise                               # InnoDB rolled the whole round back: end it, the job runner retries it
         except Exception as exc:  # noqa: BLE001  (one failing check never hides the others; no figure in the run row)
             try:
                 frappe.db.rollback(save_point="paris_team_check")
@@ -291,7 +294,7 @@ def _close_gone(check_id, res, keys, as_of):
     outcome = res.get("outcome")
     clean = outcome in ("ok", "cards") and res.get("complete")
     for r in frappe.get_all(CARD, filters={"check_id": check_id, "state": ["!=", "closed"]},
-                            fields=["name", "kind", "card_key", "state", "evidence", "owner_seen_on", "snooze_until"], limit_page_length=0):
+                            fields=["name", "kind", "card_key", "state", "evidence", "owner_seen_on", "snooze_until", "muted_on"], limit_page_length=0):
         if check_id == "ST1":
             if stocktake_closes(r):
                 _close(r.name, "الجرد اتقرر، وإنت شفته")
@@ -302,7 +305,7 @@ def _close_gone(check_id, res, keys, as_of):
         # a one-off fact leaves the open list 14 days after he saw it (kept in the history); a muted standing problem frees its key after 30
         if r.kind == "O" and r.owner_seen_on and get_datetime(r.owner_seen_on) <= add_to_date(as_of, days=-14):
             _close(r.name, "اتشاف من 14 يوم")
-        elif r.kind == "S" and r.state in ("dismissed", "wrong") and r.owner_seen_on and get_datetime(r.owner_seen_on) <= add_to_date(as_of, days=-30):
+        elif r.kind == "S" and r.state in ("dismissed", "wrong") and r.muted_on and get_datetime(r.muted_on) <= add_to_date(as_of, days=-30):
             _close(r.name, "خلص كتم التنبيه (30 يوم)")
 
 
@@ -401,7 +404,7 @@ def act(card: str, action: str, expected_state: str, reason: str | None = None, 
     if new == "closed":
         vals.update(closed_on=now_datetime(), closed_by=frappe.session.user, close_reason=why, open_key=None if r.kind == "S" else r.card_key)
     if new in ("dismissed", "wrong"):
-        vals["close_reason"] = why
+        vals.update({"close_reason": why, "muted_on": now_datetime()})
     _set(card, vals)
     _event(card, action, r.state, new, note=why or None)          # history: PARIS Team Card Event (append only)
     audit_log.log("team_card_" + action, CARD, card, reason=why or None, details={"check": r.check_id, "from": r.state, "to": new})
