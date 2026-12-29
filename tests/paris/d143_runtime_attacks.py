@@ -172,6 +172,7 @@ def _run():
         if u:
             try:
                 EMP[k] = make_employee(u, b, k)
+                frappe.db.commit()          # D-072 (29 Dec, run 52551692542): a later refused employee's rollback no longer undoes this one
             except Exception as e:  # noqa: BLE001
                 frappe.db.rollback()
                 _info(f"employee for {k} not made: {_err(e)}")
