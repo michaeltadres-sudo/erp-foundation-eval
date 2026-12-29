@@ -109,10 +109,13 @@ def _eligible(doc):
     for pr in profiles:
         if not pr.warehouse or not pr.selling_price_list:
             continue
-        prices = {}
+        prices, day = {}, clock.today()
+        # the price valid today, as the till prices (api.pos._prices: no customer, in its dates, the latest valid_from); second review, finding 5
         for r in frappe.get_all("Item Price", filters={"price_list": pr.selling_price_list, "customer": ["is", "not set"]},
-                                fields=["item_code", "price_list_rate"]):
-            prices.setdefault(r.item_code, flt(r.price_list_rate))
+                                fields=["item_code", "price_list_rate", "valid_from", "valid_upto"], order_by="valid_from asc"):
+            if (r.valid_from and getdate(r.valid_from) > getdate(day)) or (r.valid_upto and getdate(r.valid_upto) < getdate(day)):
+                continue
+            prices[r.item_code] = flt(r.price_list_rate)
         info = frappe.get_all("Item", filters={"name": ["in", list(prices) or [""]], "disabled": 0}, fields=["name", "variant_of", "item_group"])
         hit = [i.name for i in info if L.matches(p, i.name, i.variant_of, {i.item_group})]
         fl = _floor_map(pr.warehouse, hit)

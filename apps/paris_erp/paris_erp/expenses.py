@@ -290,10 +290,18 @@ def _validate_new(doc):
     for f in CONTROLLED:
         doc.set(f, None)
     doc.no_receipt = 1 if doc.flags.get("paris_no_receipt") else 0
+    doc.over_budget = 0
     doc.company = company
     doc.status = "Pending Approval"
     doc.recorded_by = user
     doc.recorded_on = now_datetime()
+    _lock_branch(doc.branch)
+
+
+def _lock_branch(branch):
+    """D-146 (second review 29 Dec, finding 1): two recordings of one branch at the same moment wait in turn here, BEFORE either row is
+    inserted, so the locking month totals of after_insert (on the branch index) never wait on another recording's new row: no deadlock."""
+    frappe.db.sql("select `name` from `tabWarehouse` where `name` = %(b)s for update", {"b": branch})
 
 
 def _check_receipt(doc, user):

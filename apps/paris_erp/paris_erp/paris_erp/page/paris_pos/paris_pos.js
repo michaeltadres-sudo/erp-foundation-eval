@@ -70,6 +70,7 @@
 		DUPLICATE_IN_PROGRESS: "الفاتورة قيد الحفظ الآن. أعد المحاولة بعد لحظات.",
 		PRICE_UNKNOWN: "لا يوجد سعر معروف لهذا الصنف وقت البيع. الفاتورة للمراجعة.",
 		PRICE_MISMATCH: "سعر الصنف تغيّر والمبلغ المدفوع لا يطابق السعر على الخادم. الفاتورة للمراجعة.",
+		PROMO_PRICE_CHANGED: "سعر العرض على صنف في الفاتورة اتغيّر. الأسعار اتحدّثت: راجع الإجمالي الجديد وأكّد الدفع تاني.",
 		REASON_UNKNOWN: "السبب غير موجود في قائمة أسباب حركة النقدية لهذا الاتجاه.",
 		APPROVAL_REQUIRED: "هذه العملية تحتاج موافقة مدير الفرع أولاً.",
 		BRANCH_APPROVAL_REQUIRED: "الفاتورة من فرع آخر: المرتجع يحتاج موافقة مدير هذا الفرع أولاً.",
@@ -2369,6 +2370,11 @@ ${
 					const r = await pos("submit_invoice", { payload: JSON.stringify(buildPayload(s, false)) });
 					return afterSale(s, r, null);
 				} catch (e) {
+					if (!e.network && e.code === "PROMO_PRICE_CHANGED") {
+						// D-146: an offer started or ended since this screen read its prices: read them again and reprice the cart
+						await repriceCarts().catch(() => {});
+						return boxError("pp-pay-error", e);
+					}
 					if (!e.network) return boxError("pp-pay-error", e);
 					if (s.pts || (s.gcCode && s.gcAmt)) return boxError("pp-pay-error", { code: s.pts ? "LOYALTY_OFFLINE" : "GIFT_CARD_OFFLINE", detail: e.detail });
 					const again = localChecks(s, true);
@@ -2399,6 +2405,18 @@ ${
 			const b = document.getElementById("pp-pay-confirm");
 			if (b) b.disabled = false;
 		}
+	}
+
+	// D-146: the server's prices are the offer prices on their days; after an offer changed, every open cart takes the prices read again
+	async function repriceCarts() {
+		await loadBootstrap(true);
+		(S.carts || []).forEach((c) =>
+			c.lines.forEach((l) => {
+				const it = S.items.get(l.item_code);
+				if (it) l.price = Number(it.price);
+			})
+		);
+		if (S.root && S.boot) renderCart();
 	}
 
 	async function afterSale(s, res, entry) {

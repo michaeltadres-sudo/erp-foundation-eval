@@ -1833,7 +1833,7 @@ def _review_draft(entry, profile):
         elif L.valid_phone(phone):
             customer = frappe.db.get_value("Customer", {"paris_mobile": phone}, "name") or customer
         codes = [cstr(x.get("item_code")) for x in entry.get("items") or []]
-        prices, promo_then = _price_at(profile, codes, when) if when else {}, {}
+        prices, promo_then = (_price_at(profile, codes, when) if when else {}), {}
         if prices:
             # D-146: the promotion of the offline day that existed when the sale was made, as the sale itself (review 29 Dec, findings 3, 9)
             prices, promo_then, _t = PROMO.apply(profile, prices, get_datetime(when).date(), as_of=when)

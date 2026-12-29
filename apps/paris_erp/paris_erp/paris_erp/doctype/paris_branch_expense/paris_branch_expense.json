@@ -42,7 +42,8 @@
    "options": "Warehouse",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "search_index": 1
   },
   {
    "fieldname": "category",
@@ -66,7 +67,8 @@
    "fieldtype": "Date",
    "label": "Paid on / تاريخ الصرف",
    "reqd": 1,
-   "default": "Today"
+   "default": "Today",
+   "search_index": 1
   },
   {
    "fieldname": "column_break_a",

@@ -24,10 +24,16 @@ def get_sales_by_hour(day_from: str | None = None, day_to: str | None = None, br
     rows = []
     if profiles:
         # an offline sale counts at the hour it was made, not the hour it was synced (review 29 Dec, finding 11)
-        made = "coalesce(hour(paris_offline_created_at), hour(posting_time))" if frappe.db.has_column("Sales Invoice", "paris_offline_created_at") else "hour(posting_time)"
-        rows = frappe.db.sql(f"""select {made} as hour, posting_date as day, is_return, grand_total as total
-                                from `tabSales Invoice` where docstatus = 1 and posting_date between %s and %s and pos_profile in %s""",
-                             (a, b, tuple(profiles)), as_dict=True)
+        if frappe.db.has_column("Sales Invoice", "paris_offline_created_at"):
+            hour, day = "coalesce(hour(paris_offline_created_at), hour(posting_time))", "date(coalesce(paris_offline_created_at, posting_date))"
+        else:
+            hour, day = "hour(posting_time)", "posting_date"
+        # the day and hour the sale was made (an offline sale is posted when it syncs); the range is on that day, the index on posting_date
+        # still narrows it (an offline sale is synced within its own shift day or after)
+        rows = frappe.db.sql(f"""select {hour} as hour, {day} as day, is_return, grand_total as total
+                                from `tabSales Invoice` where docstatus = 1 and posting_date between %s and date_add(%s, interval 1 day)
+                                and {day} between %s and %s and pos_profile in %s""",
+                             (a, b, a, b, tuple(profiles)), as_dict=True)
     hours = L.by_hour(rows)
     return {"from": a, "to": b, "branches": shown, "allowed_branches": allowed, "hours": hours, "busiest": L.busiest(hours),
             "days": L.by_day(rows, a, b)}
