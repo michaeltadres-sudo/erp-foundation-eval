@@ -50,7 +50,11 @@ def _save(doc, set_name=None):
     doc.flags.paris_trial_update = True
     doc.flags.ignore_permissions = True
     doc.flags.ignore_links = True
-    doc.save() if not doc.is_new() else doc.insert(set_name=set_name)
+    # frappe.get_doc({...}) is not marked new (only new_doc is): a row without a name is inserted, under the name asked for when there is one
+    if doc.get("__islocal") or not doc.get("name"):
+        doc.insert(set_name=set_name)
+    else:
+        doc.save()
     return doc
 
 
@@ -113,7 +117,8 @@ def report(d):
     req, commit, state = cstr(d.get("request")), cstr(d.get("commit")), cstr(d.get("state"))
     if not REQUEST.match(req) or not COMMIT.match(commit) or state not in REQ_STATES[1:]:
         frappe.throw(_("[BAD_PAYLOAD] request, commit or state"))
-    if frappe.db.exists(DT, req):
+    new = not frappe.db.exists(DT, req)
+    if not new:
         doc = frappe.get_doc(DT, req)
         if doc.kind != "request" or doc.commit != commit:
             frappe.throw(_("[BAD_PAYLOAD] request {0} is another request").format(req))
@@ -123,11 +128,11 @@ def report(d):
         doc = frappe.get_doc({"doctype": DT, "kind": "request", "commit": commit, "requested_at": _dt(d.get("at"))})
     changed = (doc.state, doc.code, doc.detail, doc.installed) != (state, _text(d.get("code"), 40), _text(d.get("detail"), 200),
                                                                   cstr(d.get("installed")) if COMMIT.match(cstr(d.get("installed"))) else None)
-    if doc.is_new() or changed:
+    if new or changed:
         doc.update({"state": state, "code": _text(d.get("code"), 40), "detail": _text(d.get("detail"), 200),
                     "installed": cstr(d.get("installed")) if COMMIT.match(cstr(d.get("installed"))) else None,
                     "finished_at": _dt(d.get("at")) if state not in OPEN else None})
-        _save(doc, set_name=req if doc.is_new() else None)
+        _save(doc, set_name=req if new else None)
         frappe.db.commit()
     return {"ok": True}
 
