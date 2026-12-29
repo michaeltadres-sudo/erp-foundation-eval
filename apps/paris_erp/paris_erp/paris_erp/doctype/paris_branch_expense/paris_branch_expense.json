@@ -17,6 +17,7 @@
   "cash_account",
   "receipt",
   "note",
+  "no_receipt",
   "section_status",
   "status",
   "approval_kind",
@@ -82,13 +83,20 @@
    "fieldname": "receipt",
    "fieldtype": "Attach Image",
    "label": "Receipt photo / صورة الإيصال",
-   "reqd": 1,
    "description": "Take a photo of the receipt with the phone camera (kept private)."
   },
   {
    "fieldname": "note",
    "fieldtype": "Small Text",
    "label": "Note / ملاحظة"
+  },
+  {
+   "fieldname": "no_receipt",
+   "fieldtype": "Check",
+   "label": "Recorded without a receipt photo / بدون صورة",
+   "read_only": 1,
+   "default": "0",
+   "description": "D-145 item 6: under the owner's amount (PARIS Settings) the photo may be left out; set by the server only, and such an expense always waits for the owner."
   },
   {
    "fieldname": "section_status",

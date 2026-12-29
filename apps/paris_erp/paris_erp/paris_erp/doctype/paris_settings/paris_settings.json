@@ -174,7 +174,8 @@
   "receipt_section",
   "receipt_policy",
   "receipt_logo",
-  "receipt_width"
+  "receipt_width",
+  "expense_no_receipt_below"
  ],
  "fields": [
   {
@@ -1412,6 +1413,13 @@
    "default": "80",
    "permlevel": 1,
    "description": "D-145 item 5: 80 mm or 58 mm thermal paper. Owner only, with a reason, logged."
+  },
+  {
+   "fieldname": "expense_no_receipt_below",
+   "fieldtype": "Currency",
+   "label": "Expense without a photo: under this amount / مصروف بدون صورة تحت مبلغ",
+   "permlevel": 1,
+   "description": "D-145 item 6: an expense strictly under this amount may be recorded without a receipt photo; it is marked and always waits for the owner. Empty or 0: a photo for every expense (the default). Owner only, with a new reason (limit_change_reason), logged before and after."
   }
  ],
  "hide_toolbar": 0,

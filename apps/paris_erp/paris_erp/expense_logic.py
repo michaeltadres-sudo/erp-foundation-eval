@@ -77,6 +77,16 @@ def date_error(v, today):
 
 
 # ---------------------------------------------------------------- approval
+def receipt_needed(amount, below):
+    """D-145 item 6: the receipt photo may be left out only for an expense strictly under the owner's amount; an empty or 0 setting keeps it
+    required for every expense."""
+    try:
+        amount, below = float(amount or 0), float(below or 0)
+    except (TypeError, ValueError):
+        return True
+    return not (below > 0 and 0 < amount < below - 0.005)
+
+
 def auto_approved(amount, limit, monthly_cap, month_auto_total):
     """Below (or at) the owner's limit for the category, and within the category's monthly cap for the branch when the owner set one (so a large
     expense cannot be split into small ones that each pass). No limit (0): every expense goes to the owner."""

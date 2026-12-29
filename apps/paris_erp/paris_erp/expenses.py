@@ -54,7 +54,7 @@ WHAT = {"EXP-VIEW": "Viewing branch expenses", "EXP-RECORD": "Recording a branch
         "EXP-CANCEL": "Cancelling a posted branch expense", "EXP-REPORT": "The monthly branch expenses report",
         "EXP-DESK": "The branch expenses screen in the desk", "EXP-DESK-REPORT": "The monthly branch expenses report in the desk"}
 LOCKED = ("branch", "category", "amount", "expense_date", "cash_account", "receipt", "note", "company")
-CONTROLLED = ("status", "approval_kind", "recorded_by", "recorded_on", "approved_by", "approved_on", "journal_entry", "reverse_journal",
+CONTROLLED = ("no_receipt", "status", "approval_kind", "recorded_by", "recorded_on", "approved_by", "approved_on", "journal_entry", "reverse_journal",
               "closed_by", "closed_on", "closed_reason")
 CAT_FIELDS = ("category_name", "enabled", "description", "expense_account", "auto_approve_limit", "monthly_auto_cap")
 READ_TYPES = (None, "read", "select", "print", "email")
@@ -289,6 +289,7 @@ def _validate_new(doc):
     _check_receipt(doc, user)
     for f in CONTROLLED:
         doc.set(f, None)
+    doc.no_receipt = 1 if doc.flags.get("paris_no_receipt") else 0
     doc.company = company
     doc.status = "Pending Approval"
     doc.recorded_by = user
@@ -299,6 +300,10 @@ def _check_receipt(doc, user):
     from paris_erp.owner import same_user
 
     url = cstr(doc.receipt).strip()
+    doc.flags.paris_no_receipt = False
+    if not url and not L.receipt_needed(doc.amount, frappe.db.get_single_value("PARIS Settings", "expense_no_receipt_below")):
+        doc.flags.paris_no_receipt = True          # D-145 item 6: under the owner's amount; marked below, and it always waits for him
+        return
     if not url:
         _refuse("RECEIPT_REQUIRED", _("Take a photo of the receipt: an expense is not recorded without it."), frappe.ValidationError)
     if not L.is_private_url(url):
@@ -338,13 +343,16 @@ def after_insert(doc, method=None):
     _attach_receipt(doc)
     audit_log.log("expense_recorded", DT, doc.name, branch=doc.branch,
                   details={"category": doc.category, "amount": flt(doc.amount), "cash_account": doc.cash_account, "expense_date": str(doc.expense_date),
-                           "receipt": doc.receipt})
+                           "receipt": doc.receipt, "no_receipt": cint(doc.no_receipt)})
     # two expenses of the same category recorded at the same moment: the category row is locked, so the second sees the first in the month total
     frappe.db.sql("select `name` from `tabPARIS Expense Category` where `name` = %(c)s for update", {"c": doc.category})
     if _owner_view(doc.recorded_by):
         _post(doc, "Owner", doc.recorded_by)
         return
     cat = frappe.db.get_value(CAT, doc.category, ["auto_approve_limit", "monthly_auto_cap"], as_dict=True) or frappe._dict()
+    if cint(doc.no_receipt):          # D-145 item 6: without a photo, never approved by itself
+        _alert_owner(doc)
+        return
     if L.auto_approved(doc.amount, cat.auto_approve_limit, cat.monthly_auto_cap, _month_auto_total(doc)):
         _post(doc, "Auto", None)
         return
