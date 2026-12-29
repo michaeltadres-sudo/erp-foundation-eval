@@ -255,7 +255,8 @@ def _body(OWNER, OW, T, TC):
     r1 = as_user(OWNER, lambda: T.run_now())
     # D-072: step 3 adds ST3 (weekly, run when he asks), RI1 and RI5 to the built checks; the set grows, nothing else changes
     check("a_round_runs_every_built_check", lambda: ({x["check_id"] for x in r1["results"]} == {"EX1", "EX2", "ST1", "ST4", "RI3", "RI4", "ST3", "RI1", "RI5",
-                                                                                                "FI1", "FI3", "FI4", "FI6", "PU4", "SA1", "SA2"},
+                                                                                                "FI1", "FI3", "FI4", "FI6", "PU4", "SA1", "SA2",
+                                                                                                "ST5", "ST6", "FI2", "CU1"},
                                                      str(r1)[:300]))
     check("a_short_closing_makes_one_high_card", lambda: (len(mine("FI1")) == 1 and mine("FI1")[0].severity == "High", str(mine("FI1"))))
     check("an_issued_cheque_due_makes_a_high_card", lambda: (len(mine("FI3")) == 1 and mine("FI3")[0].severity == "High", str(mine("FI3"))))
