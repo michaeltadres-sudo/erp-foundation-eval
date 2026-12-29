@@ -157,8 +157,20 @@ def count(purchase_order: str, lines, note: str | None = None):
     _SANCTIONED.add(id(doc))
     try:
         doc.insert()                     # a draft: the owner or the accountant submits it (prices and accounts are theirs)
+    except Exception:
+        if br is None:
+            raise
+        # review 29 Dec (finding 7): an ERPNext message about the draft may name prices or accounts; branch staff get a neutral code, the
+        # text goes to the error log for the owner
+        frappe.db.rollback()
+        frappe.local.message_log = []
+        frappe.log_error(title=f"PARIS goods receiving: draft for {purchase_order} not made", message=frappe.get_traceback())
+        frappe.db.commit()
+        _refuse("RECEIPT_NOT_MADE", _("The receipt could not be recorded; the owner was told. Keep your count on paper."), frappe.ValidationError)
     finally:
         _SANCTIONED.discard(id(doc))
+    if br is not None:
+        frappe.local.message_log = []    # the supplier price watch's toast (a line differs by more than X%) is the owner's, not the staff's
     diffs = [{"item_code": mine[r]["item_code"], "item_name": mine[r]["item_name"], "due": mine[r]["due"], "counted": counted.get(r, 0.0),
               "difference": round(counted.get(r, 0.0) - mine[r]["due"], 3)} for r in mine if counted.get(r, 0.0) != mine[r]["due"]]
     audit_log.log("goods_counted", PR, doc.name, reason=cstr(note).strip()[:500] or None, branch=", ".join(sorted({it.warehouse for it in keep})),
