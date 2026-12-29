@@ -284,6 +284,8 @@
 	.pp-result { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 46px 64px; }
 	.pp-msg { position: fixed; left: 8px; right: 8px; width: auto; max-width: none; }
 	.pp-modal { position: fixed; align-items: stretch; }
+	/* trial remark (26 Dec): a dialog with a way home (shift, branch choice) leaves the PARIS bar (رجوع، الرئيسية، خروج) visible below it */
+	.pp-modal.pp-keepbar { bottom: var(--pn-dock, 0px); }
 	.pp-dialog, .pp-wide .pp-dialog { width: 100%; max-width: 100vw; max-height: 100%; border-radius: 0; }
 	.pp-dlg-body { overflow-x: auto; }
 	.pp-paygrid { grid-template-columns: minmax(0, 1fr); }

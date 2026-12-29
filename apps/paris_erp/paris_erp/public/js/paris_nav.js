@@ -187,6 +187,10 @@
 		"@media (max-width:767.98px){body.has-mobile-nav:not(.paris-simple) #paris-nav.pn-desk .pn-dock{bottom:var(--desk-mobile-nav-height,57px)}}" +
 		// re-review N3: that height already holds the iPhone's home-indicator inset (mobile_nav.scss): no second inset under the dock's buttons
 		"@media (max-width:767.98px){body.has-mobile-nav:not(.paris-simple) #paris-nav.pn-desk .pn-dock{padding-bottom:0}}" +
+		// trial remark (26 Dec, his phone): two bars stacked on the till. Where the PARIS bar shows, Frappe's own phone tab bar goes (one bar)
+		"@media (max-width:767.98px){body.pn-bar-on frappe-mobile-nav{display:none !important}body.pn-bar-on .main-section{padding-bottom:0 !important}" +
+		// same specificity as the M2 and N3 rules above, later: with Frappe's bar gone the dock goes back to the bottom, with the home-indicator inset
+		"body.pn-bar-on.has-mobile-nav #paris-nav.pn-desk .pn-dock{bottom:0;padding-bottom:env(safe-area-inset-bottom)}}" +
 		"body.pn-www{padding-top:48px !important}" +
 		"body.pn-www>header{top:48px !important}" +
 		"body.pn-has-dock{padding-bottom:calc(var(--pn-dock,64px) + 4px) !important}" +
@@ -428,6 +432,7 @@
 		dock.style.display = !DESK && !hasBar ? "none" : "";
 		var on = dock.style.display !== "none";
 		document.body.classList.toggle("pn-has-dock", on);
+		document.body.classList.toggle("pn-bar-on", on && hasBar);
 		document.body.classList.toggle("pn-desk-body", DESK);
 		document.body.classList.toggle("pn-pos", DESK && /^\/(desk|app)\/paris-pos(\/|$)/.test(location.pathname));
 		measure();

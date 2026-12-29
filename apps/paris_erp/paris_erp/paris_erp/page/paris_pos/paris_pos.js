@@ -692,7 +692,9 @@ ${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` :
 		if (!el) return;
 		el.dataset.code = code || "";
 		el.className = "pp-msg " + (kind || "err");
-		el.innerHTML = `<b>${esc(arMsg(code, vars || { max: maxDisc() }))}</b>${detail ? `<small>${esc(code)}: ${esc(String(detail).slice(0, 180))}</small>` : ""}`;
+		// trial remark (26 Dec): never the server's English text on the screen; it goes to the console for us
+		if (detail) console.warn("PARIS", code, String(detail).slice(0, 300));
+		el.innerHTML = `<b>${esc(arMsg(code, vars || { max: maxDisc() }))}</b>${signOutFor(code)}`;
 		clearTimeout(msgTimer);
 		msgTimer = setTimeout(() => el.classList.add("pp-hidden"), 10000);
 	}
@@ -710,8 +712,21 @@ ${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` :
 		if (!el) return;
 		const code = err.code || err;
 		el.dataset.code = code;
-		el.innerHTML = `<b>${esc(arMsg(code, vars || { max: maxDisc() }))}</b>${err.detail ? `<small>${esc(code)}: ${esc(String(err.detail).slice(0, 200))}</small>` : ""}`;
+		if (err.detail) console.warn("PARIS", code, String(err.detail).slice(0, 300));
+		el.innerHTML = `<b>${esc(arMsg(code, vars || { max: maxDisc() }))}</b>${signOutFor(code)}`;
 		el.classList.remove("pp-hidden");
+	}
+	// trial remark (26 Dec): a refusal that only another account can get past gives its own way out
+	function signOutFor(code) {
+		return code === "NOT_A_CASHIER" ? `<div class="pp-actions"><button class="pp-btn pp-primary pp-signout">اخرج وادخل بحساب الكاشير</button></div>` : "";
+	}
+	async function signOut() {
+		try {
+			await fetch("/api/method/logout", { method: "POST", credentials: "same-origin", headers: { "X-Frappe-CSRF-Token": csrf(), Accept: "application/json" } });
+		} catch (e) {
+			/* the login page below signs out what is left */
+		}
+		location.href = "/login";
 	}
 
 	// ------------------------------------------------------------------ modal helper (created on open, removed on close)
@@ -719,7 +734,7 @@ ${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` :
 		closeModal(id);
 		const m = document.createElement("div");
 		m.id = id;
-		m.className = "pp-modal open " + ((opts && opts.cls) || "");
+		m.className = "pp-modal open " + ((opts && opts.cls) || "") + (opts && opts.leave ? " pp-keepbar" : "");
 		m.innerHTML = `<div class="pp-dialog"><div class="pp-dlg-head"><h3>${esc(title)}</h3>${
 			opts && opts.noClose ? "" : `<button class="pp-x" data-close="${id}" title="إغلاق">×</button>`
 		}</div><div class="pp-dlg-body">${html}${
@@ -993,6 +1008,10 @@ ${(mine.branches_without || []).map((b) => `<button class="pp-btn pp-big pp-owne
 		wrapper.innerHTML = "";
 		wrapper.appendChild(root);
 		S.root = root;
+		// the sign-out button of a NOT_A_CASHIER refusal, wherever the message shows (a dialog box or the message bar)
+		root.addEventListener("click", (e) => {
+			if (e.target && e.target.classList && e.target.classList.contains("pp-signout")) signOut();
+		});
 		S.modelsOpen = !(window.matchMedia && window.matchMedia("(max-width: 999px)").matches);
 		renderModelsOpen();
 		bindStatic();
