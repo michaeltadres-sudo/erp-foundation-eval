@@ -272,7 +272,8 @@ def _run():
         ok, d = write_reason(AM, target)
         _out("closing_reason_accounts_manager_still_writes_it_after_submit", ok, d)
         ok, d = write_reason(SM, target)
-        _out("closing_reason_sales_manager_without_an_exception_role_refused", not ok and "SHIFT_STATE" in d, d)
+        # D-072 (run 52551692542): the document's own permission check refuses him before the shift guard; refused either way
+        _out("closing_reason_sales_manager_without_an_exception_role_refused", not ok and ("SHIFT_STATE" in d or d.startswith("PermissionError")), d)
         stored = frappe.db.get_value("POS Closing Entry", target, G.REASON_FIELD)
         _out("closing_reason_nothing_stored_by_the_attempts", not (stored or "").startswith("TEST closing reason"), f"stored={_clean(stored, 80)}")
 

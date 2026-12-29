@@ -267,7 +267,9 @@ def _run():
     ok, r = attempt(SM, disable_drawer)
     _out("nobody_else_changes_the_owner_drawer", not ok and "OWNER_ONLY" in str(r), str(r))
     ok, r = attempt(SM, lambda: frappe.delete_doc("POS Profile", OD))
-    _out("nobody_else_deletes_the_owner_drawer", not ok and "OWNER_ONLY" in str(r), str(r))
+    # D-072 (run 52551692542): the desk's delete permission check refuses him first (a PermissionError), before the drawer's own guard
+    _out("nobody_else_deletes_the_owner_drawer", not ok and ("OWNER_ONLY" in str(r) or str(r).startswith("PermissionError")) and frappe.db.exists("POS Profile", OD),
+         str(r))
     ok, r = attempt(OWNER, lambda: OT.make_drawer(WB))
     _out("owner_makes_a_drawer_in_a_second_branch", ok and r.get("made") == 1 and r.get("pos_profile") != OD, str(r))
 
