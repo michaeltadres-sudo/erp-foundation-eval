@@ -219,7 +219,10 @@ def test_manager_card_has_no_cost_and_no_ranking_internals():
 
 
 def test_cost_keys_cover_every_cost_figure():
-    assert set(L.COST_KEYS) == {"cost", "margin", "margin_pct", "costed_sales", "uncosted_sales", "stocktake_value", "dead_stock_value"}
+    # D-072 (29 Dec 2026): D-146 branch profit (margin less expenses) is worked out from purchase cost, so it joins the cost figures: the set
+    # only grows (stricter), nothing that was hidden from a branch manager is shown.
+    assert set(L.COST_KEYS) == {"cost", "margin", "margin_pct", "costed_sales", "uncosted_sales", "stocktake_value", "dead_stock_value",
+                                "profit", "profit_pct"}
     assert not set(L.COST_KEYS) & set(L.MANAGER_KEYS)
 
 
@@ -233,3 +236,26 @@ def test_owner_message_has_no_figure():
     m = L.owner_message("2026-11")
     assert "ترتيب الفروع" in m
     assert not any(ch.isdigit() for ch in m.replace("2026-11", ""))
+
+
+# ---------------------------------------------------------------- D-146 branch profit (owner, 26 Dec 2026, «حطهم»)
+def test_branch_profit_is_the_margin_less_the_expenses():
+    f = L.figures(raw(expenses=150.0))
+    assert f["margin"] == 400 and f["profit"] == 250 and f["profit_pct"] == 25.0
+    f = L.figures(raw(expenses=600.0))
+    assert f["profit"] == -200 and f["profit_pct"] == -20.0          # a loss shows as a loss
+
+
+def test_no_branch_profit_without_a_margin_or_the_expenses_feature():
+    assert L.figures(raw())["profit"] is None                          # no expenses feature: unknown, never the margin alone
+    f = L.figures(raw(costed_sales=0.0, cost=0.0, uncosted_sales=1000.0, expenses=10.0))
+    assert f["profit"] is None and f["profit_pct"] is None
+
+
+def test_branch_profit_is_hidden_from_a_branch_manager_and_labelled():
+    m = L.for_manager(dict(L.figures(raw(expenses=150.0)), position=1, n=2, score=1, points={}))
+    assert "profit" not in m and "profit_pct" not in m
+    assert L.LABELS_AR["profit"] == "ربح الفرع بعد المصروفات" and "profit" not in L.SCORE_KEYS
+    import pathlib
+    js = (pathlib.Path(__file__).resolve().parents[2] / "apps/paris_erp/paris_erp/paris_erp/page/paris_branch_rank/paris_branch_rank.js").read_text(encoding="utf-8")
+    assert '["profit", 2]' in js and '["profit_pct", 1, "%"]' in js

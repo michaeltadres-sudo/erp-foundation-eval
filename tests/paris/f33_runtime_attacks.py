@@ -166,7 +166,7 @@ def counts():
                                                  "PARIS WhatsApp Message"))
 
 
-COST_KEYS = ("cost", "margin", "margin_pct", "costed_sales", "uncosted_sales", "stocktake_value", "dead_stock_value")
+COST_KEYS = ("cost", "margin", "margin_pct", "costed_sales", "uncosted_sales", "stocktake_value", "dead_stock_value", "profit", "profit_pct")      # D-072: D-146 branch profit joins (stricter)
 
 
 def run():
@@ -243,6 +243,8 @@ def _run(R, OW, rules):
              "ATTENDANCE": R.attendance_source() is not None, "DEAD_STOCK": R.dead_stock_source() is not None}
     check("optional_sources_detected", lambda: (all((f"{k}_NOT_AVAILABLE" in rep["notes"]) != bool(v) for k, v in feats.items()), str(rep["notes"])))
     check("missing_source_is_none_not_zero", lambda: (feats["EXPENSES"] or a.get("expenses_pct") is None, str(a.get("expenses_pct"))))
+    check("d146_owner_sees_branch_profit_margin_less_expenses", lambda: ((near(a.get("profit"), flt(a.get("margin")) - flt(a.get("expenses"))) if feats["EXPENSES"]
+                                                                         else a.get("profit") is None), f"{a.get('profit')} {a.get('margin')} {a.get('expenses')}"))
     check("cash_difference_zero_without_closings", lambda: (near(a.get("cash_diff"), 0), str(a.get("cash_diff"))))
     check("month_partial_flag", lambda: (rep["partial"] is True and rep["month"] == month, str(rep.get("current"))))
     d = as_user(OWNER, lambda: R.get_ranking())
