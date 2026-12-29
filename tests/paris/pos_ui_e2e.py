@@ -987,13 +987,17 @@ def U18g_phone_camera_scan(pg):
     sku = pick_variant("TEST-M09", USED)
     code = BARCODE[sku]
     vid = "/tmp/paris_cam_barcode.y4m"
-    span, x0 = barcode_y4m(code, vid)
+    # camScan draws the camera twice the window's width and reads 90 % of it: the code fills about 75 % of what is read (zxing-cpp reads this
+    # frame at 330 to 380 px windows; a real phone still has to be tried)
+    module = max(2, int(0.75 * 0.9 * 640 / (sum(int(c) for c in code128_widths(code)) + 20)))
+    span, x0 = barcode_y4m(code, vid, module=module)
     info(f"camera barcode {code} {span}px at x={x0}")
     br = pg.context.browser.browser_type.launch(args=["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream",
                                                       f"--use-file-for-fake-video-capture={vid}"])
     try:
         ctx = br.new_context(viewport=PHONE, is_mobile=True, has_touch=True, device_scale_factor=2, locale="ar-EG", timezone_id="Africa/Cairo",
                              permissions=["camera"])
+        ctx.add_init_script("try { localStorage.setItem('scanner_keep_open', '1'); } catch (e) {}")
         ph = ctx.new_page()
         ph.set_default_timeout(T)
         ph.on("pageerror", lambda e: print(f"INFO paris_pos_ui camera pageerror: {str(e)[:400]}", flush=True))
@@ -1001,20 +1005,31 @@ def U18g_phone_camera_scan(pg):
         info(f"camera login http {r.status}")
         ph.goto(BASE + PAGE)
         ph.wait_for_selector("#pp-root[data-ready='1']", timeout=60000)
-        R.check("U18g_camera_button_fits", (overflow(ph), off_screen(ph, ["#pp-cam-btn"])), (0, []))
+        R.check("U18g_camera_button_fits", (overflow(ph), off_screen(ph, ["#pp-cam-btn"]),
+                ph.evaluate("() => parseFloat(getComputedStyle(document.querySelector('#pp-search')).paddingLeft) > document.querySelector('#pp-cam-btn').offsetWidth")),
+                (0, [], True))
         ph.click("#pp-cam-btn")
         ph.wait_for_selector(".barcode-scanner", timeout=T)
         title = ph.evaluate("() => (document.querySelector('.modal.show .modal-title') || {}).textContent || ''")
+        try:
+            ph.wait_for_selector(".scanner-keep-open", timeout=T)
+        except Exception:  # noqa: BLE001
+            pass
+        english = ph.evaluate("() => [...document.querySelectorAll('.barcode-scanner, .modal.show .modal-title')].map(e => e.innerText + ' ' + [...e.querySelectorAll('[title]')].map(t => t.title).join(' ')).join(' ')")
+        R.check("U18g_camera_labels_arabic", (title.strip(), [w for w in ("Scan", "Zoom", "Keep", "Flash", "Camera", "QRCode") if w in english]), ("امسح الباركود", []))
         try:
             ph.wait_for_selector(f"#pp-cart .pp-line[data-item='{sku}']", timeout=45000)
         except Exception:  # noqa: BLE001
             pass
         shot(ph, "18g_camera")
         page_text(ph, "U18g_camera")
-        got = [(x["item"], x["qty"]) for x in lines(ph)]
-        english = ph.evaluate("() => [...document.querySelectorAll('.barcode-scanner, .modal.show .modal-title')].map(e => e.innerText).join(' ')")
-        R.check("U18g_phone_camera_scan", (got, title.strip(), [w for w in ("Scan", "Zoom", "Keep", "Flash", "Camera") if w in english]),
-                ([(sku, 1)], "امسح الباركود", []))
+        got1 = [(x["item"], x["qty"]) for x in lines(ph)]
+        R.check("U18g_phone_camera_scan", got1, [(sku, 1)])
+        ph.wait_for_timeout(3000)        # the same tag still in front of the camera, the window kept open: never a second piece
+        R.check("U18g_same_piece_not_added_twice", [(x["item"], x["qty"]) for x in lines(ph)], [(sku, 1)])
+        ph.keyboard.press("Escape")
+        ph.wait_for_timeout(1500)
+        R.check("U18g_camera_stops", ph.evaluate("() => [...document.querySelectorAll('.barcode-scanner video')].filter(v => v.srcObject && v.srcObject.active).length"), 0)
         ctx.close()
     finally:
         br.close()
