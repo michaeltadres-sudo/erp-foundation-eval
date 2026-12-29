@@ -55,6 +55,7 @@ LABELS = {
     "owner_shift_closed": "The owner closed his own shift (done and approved by the owner himself, D-148)",
     "owner_drawer_refused": "Refused attempt on the owner's own drawer (D-148)",
     "update_requested": "The owner asked to install an update (D-149)",
+    "update_refused": "Refused attempt at the update button (D-149)",
     "control_change_refused": "Refused attempt to change a limit or control",
     "gift_card_cancel": "Gift card issue / top-up cancelled",
     "cash_move_cancel": "Posted cash move cancelled",

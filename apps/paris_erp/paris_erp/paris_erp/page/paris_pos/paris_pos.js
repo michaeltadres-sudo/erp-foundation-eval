@@ -2906,7 +2906,8 @@ ${S.boot.profile.cash_out_shift_limit ? `<div class="pp-muted">وإجمالي ا
 		const other = sh && !shiftOk();
 		// D-145 (1): the cashier's OWN shift from an earlier day is closed here, from the screen (the server logs it as closed late)
 		const oldDay = sh ? String(sh.period_start_date).slice(0, 10) : "";
-		const mineOld = !!(other && sh.user === S.user && oldDay < todayStr());
+		const today = S.boot && S.boot.server_time ? String(S.boot.server_time).slice(0, 10) : todayStr();      // review: the server's day, not the phone's
+		const mineOld = !!(other && sh.user === S.user && oldDay < today);
 		const m = modal(
 			"pp-shift-open",
 			"فتح وردية",

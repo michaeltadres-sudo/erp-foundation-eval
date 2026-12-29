@@ -77,6 +77,7 @@ doc_events = {
                      "paris_erp.limits.validate_pos_profile",      # D-027 B: limit changes need a reason and are logged
                      "paris_erp.owner_till.validate_profile"],     # D-148: the owner's own drawer lists the owner alone, marked by him only
         "on_update": ["paris_erp.branch.on_pos_profile_change", "paris_erp.limits.on_update_pos_profile"],
+        "on_trash": "paris_erp.owner_till.on_trash_profile",       # D-148 review: the owner's drawer is deleted by him only
     },
     "User": {
         "before_validate": "paris_erp.owner_guard.validate_user",   # review 9 R9-2: sees a typed new_password (the controller clears it in validate)

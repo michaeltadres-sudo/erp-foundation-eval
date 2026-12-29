@@ -17,6 +17,8 @@ uses an owner drawer; the PARIS Cashier role is still required for everybody els
 
 What is NOT widened (D-148): approving his own entries elsewhere (expenses, cheques, settlements, advances, handovers), deleting proof, editing the
 audit log or posted records. A sale in his drawer needs no salesperson (a line in his own name counts for no salesperson)."""
+import json
+
 import frappe
 from frappe import _
 from frappe.utils import cint, cstr, flt
@@ -69,6 +71,9 @@ def validate_profile(doc, method=None):
     if frappe.flags.in_install or frappe.flags.in_migrate:
         return
     stored = cint(frappe.db.get_value(PROFILE, doc.name, FIELD)) if not doc.is_new() and frappe.db.exists(PROFILE, doc.name) else 0
+    if stored and not owner_himself():
+        # review: the owner's drawer is changed (branch, limits, disabled) by the owner himself only
+        frappe.throw(_("[OWNER_ONLY] The owner's own drawer is changed by the owner only, signed in as himself (D-148)."), frappe.PermissionError)
     if cint(doc.get(FIELD)) != stored and not owner_himself():
         frappe.throw(_("[OWNER_ONLY] Only the owner, signed in as himself, marks a POS Profile as his own drawer (D-148)."), frappe.PermissionError)
     if cint(doc.get(FIELD)):
@@ -76,6 +81,14 @@ def validate_profile(doc, method=None):
         if not owner or _listed(doc) != [owner]:
             frappe.throw(_("[OWNER_DRAWER] The owner's own drawer lists the owner account alone; a cashier uses the branch's own POS Profile (D-148)."),
                          frappe.PermissionError)
+
+
+def on_trash_profile(doc, method=None):
+    """POS Profile on_trash (D-148 review): the owner's drawer is deleted by the owner himself only."""
+    if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_uninstall:
+        return
+    if cint(frappe.db.get_value(PROFILE, doc.name, FIELD)) and not owner_himself():
+        frappe.throw(_("[OWNER_ONLY] The owner's own drawer is deleted by the owner only, signed in as himself (D-148)."), frappe.PermissionError)
 
 
 def _branch_profiles(branch):
@@ -124,7 +137,7 @@ def make_drawer(branch: str):
     src = frappe.get_doc(PROFILE, base[0])
     doc = frappe.copy_doc(src)
     doc.set("applicable_for_users", [])
-    doc.append("applicable_for_users", {"user": _owner(), "default": 1})
+    doc.append("applicable_for_users", {"user": _owner(), "default": 0})      # review: ERPNext allows one default profile per user and company
     doc.set(FIELD, 1)
     doc.disabled = 0
     name = f"OWNER {branch}"[:140]
@@ -149,6 +162,12 @@ def log_owner_shift(event, profile, shift, closing=None, numbers=None):
 
     details = {"shift": shift, "approved_by": "the owner himself (D-148)", "closing": closing}
     if numbers:
-        details.update({k: (flt(v) if isinstance(v, (int, float)) else v) for k, v in numbers.items()})
+        for k, v in numbers.items():
+            if isinstance(v, str):
+                try:
+                    v = json.loads(v)
+                except ValueError:
+                    pass
+            details[k] = flt(v) if isinstance(v, (int, float)) else v
     audit_log.log(event, "POS Closing Entry" if closing else "POS Opening Entry", closing or shift, pos_profile=profile,
                   reason=cstr(f"the owner's own shift {shift} {'closed' if closing else 'opened'} in his own drawer {profile}"), details=details)

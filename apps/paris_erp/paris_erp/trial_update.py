@@ -21,6 +21,7 @@ import re
 
 import frappe
 from frappe import _
+from frappe.rate_limiter import rate_limit
 from frappe.utils import cint, cstr, get_datetime, now_datetime
 
 DT = "PARIS Update Request"
@@ -105,6 +106,8 @@ def report(d):
         doc = frappe.get_doc(DT, req)
         if doc.kind != "request" or doc.commit != commit:
             frappe.throw(_("[BAD_PAYLOAD] request {0} is another request").format(req))
+        if doc.state not in OPEN and doc.state != state:
+            frappe.throw(_("[BAD_STATE] request {0} already ended as {1}").format(req, doc.state))       # review: forward only
     else:          # a restored backup does not hold the press: the row comes back from the service's own record
         doc = frappe.get_doc({"doctype": DT, "kind": "request", "commit": commit, "requested_at": _dt(d.get("at"))})
     changed = (doc.state, doc.code, doc.detail, doc.installed) != (state, _text(d.get("code"), 40), _text(d.get("detail"), 200),
@@ -140,6 +143,7 @@ def status():
 
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=5, seconds=600, user_based=True)          # review: a held session cannot guess the password freely
 def request_update(commit: str, password: str):
     _need_enabled()
     _owner_only()
@@ -149,12 +153,15 @@ def request_update(commit: str, password: str):
         check_password(frappe.session.user, password)
     except frappe.AuthenticationError:
         frappe.local.message_log = []
+        from paris_erp import audit_log
+
+        audit_log.defer("update_refused", DT, "(request)", reason="wrong password at the update button (D-149)", details={"code": "WRONG_PASSWORD"})
         frappe.throw(_("[WRONG_PASSWORD] The password is not right."), frappe.PermissionError)
     commit = cstr(commit)
+    frappe.db.sql(f"select name from `tab{DT}` where kind = 'status' for update")      # two presses at once: one request; read what is ready after the lock
     s = frappe.db.get_value(DT, {"kind": "status"}, ["commit", "state"], as_dict=True, order_by="creation asc") or {}
     if not COMMIT.match(commit) or s.get("state") != "ready" or s.get("commit") != commit:
         frappe.throw(_("[NOT_READY] This version is not the one ready to install now; open the page again."))
-    frappe.db.sql(f"select name from `tab{DT}` where kind = 'status' for update")      # two presses at once: one request
     if frappe.get_all(DT, filters={"kind": "request", "state": ["in", list(OPEN)]}, limit=1):
         frappe.throw(_("[BUSY] An update is already waiting or being installed."))
     doc = frappe.get_doc({"doctype": DT, "kind": "request", "commit": commit, "state": "requested", "requested_by": frappe.session.user,
