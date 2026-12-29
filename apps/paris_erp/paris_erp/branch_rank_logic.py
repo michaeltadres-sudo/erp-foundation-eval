@@ -29,13 +29,15 @@ SCORE_KEYS = ("sales", "growth_mom", "growth_yoy", "margin_pct", "avg_ticket", "
 COMPARE_KEYS = ("sales", "margin_pct", "avg_ticket", "pieces_per_invoice", "returns_pct", "stocktake_diff_pieces", "cash_diff", "expenses_pct",
                 "dead_stock_pieces", "attendance_pct")
 # purchase cost, and every figure from which it can be worked out (RA-15 / D-095 (2) / D-099): never on a branch manager's card
-COST_KEYS = ("cost", "margin", "margin_pct", "costed_sales", "uncosted_sales", "stocktake_value", "dead_stock_value")
+COST_KEYS = ("cost", "margin", "margin_pct", "costed_sales", "uncosted_sales", "stocktake_value", "dead_stock_value",
+             "profit", "profit_pct")      # D-146 branch profit = margin less expenses: worked out from cost
 MANAGER_KEYS = tuple(k for k in COMPARE_KEYS if k not in COST_KEYS)
 LABELS_AR = {k: v[0] for k, v in METRICS.items()}
 LABELS_AR.update({"title": "ترتيب الفروع الشهري", "position": "المركز", "of": "من", "score": "النقاط", "branch": "الفرع", "month": "الشهر",
                   "improved": "تحسن", "worsened": "تراجع", "summary": "الملخص", "expenses": "المصروفات", "uncosted_sales": "مبيعات بدون تكلفة معروفة",
                   "stocktake_short_pieces": "عجز الجرد (قطع)", "stocktake_over_pieces": "زيادة الجرد (قطع)", "not_available": "غير متاح بعد",
-                  "partial": "الشهر الحالي حتى اليوم"})
+                  "partial": "الشهر الحالي حتى اليوم",
+                  "profit": "ربح الفرع بعد المصروفات", "profit_pct": "نسبة ربح الفرع ٪"})
 MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
 
 
@@ -133,6 +135,9 @@ def figures(raw):
         "stocktake_short_pieces": None, "stocktake_over_pieces": None, "stocktake_diff_pieces": None, "stocktake_value": None,
         "cash_diff": _r(raw.get("cash_diff")), "expenses": _r(exp), "expenses_pct": _pct(exp, sales) if exp is not None else None,
         "dead_stock_pieces": None, "dead_stock_value": None, "attendance_pct": _r(raw.get("attendance_pct")),
+        # D-146: the branch's profit = its gross margin less its posted expenses; unknown (None) when either is unknown, never the margin alone
+        "profit": _r(margin - float(exp)) if margin is not None and exp is not None else None,
+        "profit_pct": _pct(margin - float(exp), sales) if margin is not None and exp is not None and abs(sales) > 1e-9 else None,
     }
     if st is not None:
         s, o = float(st.get("short_pieces") or 0), float(st.get("over_pieces") or 0)

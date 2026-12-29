@@ -5,7 +5,7 @@ frappe.pages["paris-branch-rank"].on_page_load = function (wrapper) {
 	"use strict";
 	const esc = (s) => frappe.utils.escape_html(s == null ? "" : String(s));
 	const num = (v, d) => (v == null ? "—" : Number(v).toLocaleString("en-US", { minimumFractionDigits: d || 0, maximumFractionDigits: d == null ? 2 : d }));
-	const SHOW = [["sales", 2], ["growth_mom", 1, "%"], ["growth_yoy", 1, "%"], ["margin", 2], ["margin_pct", 1, "%"], ["avg_ticket", 2],
+	const SHOW = [["sales", 2], ["growth_mom", 1, "%"], ["growth_yoy", 1, "%"], ["margin", 2], ["margin_pct", 1, "%"], ["profit", 2], ["profit_pct", 1, "%"], ["avg_ticket", 2],
 		["pieces_per_invoice", 2], ["returns_pct", 1, "%"], ["stocktake_diff_pieces", 0], ["stocktake_value", 2], ["cash_diff", 2],
 		["expenses_pct", 1, "%"], ["dead_stock_pieces", 0], ["dead_stock_value", 2], ["attendance_pct", 1, "%"]];
 	const NOTES = { STOCKTAKE_NOT_AVAILABLE: "فروق الجرد: غير متاحة بعد", EXPENSES_NOT_AVAILABLE: "المصروفات: غير متاحة بعد",
