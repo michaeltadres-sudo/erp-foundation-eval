@@ -515,15 +515,16 @@ ${legal.length ? `<div class="rc-legal">${legal.map(esc).join(" — ")}</div>` :
 		center(rc.kindLabel, 26, true);
 		center(rc.number, 20);
 		center([rc.date, rc.cashier].filter(Boolean).join(" — "), 20);
-		if (cust.name || cust.phone) small(["العميل: " + (cust.name || ""), cust.phone || ""].join(" ").trim());
+		if (cust.name || cust.phone) small([cust.name ? "العميل: " + cust.name : "", cust.phone || ""].filter(Boolean).join(" "));
 		if (cust.address) small(cust.address);
 		out.push({ kind: "line" });
 		(rc.lines || []).forEach((l) => {
-			const price = Number(l.price) !== Number(l.unit) ? `${fmt(l.price)} ← ` : "";
-			pair(`${l.title}${l.back ? " (مرتجع)" : ""}`, `${fmt(l.qty)}×${price}${fmt(l.unit)} = ${fmt(r2(Number(l.unit) * Number(l.qty)))}`);
-			if (l.discText) small(l.discText);
+			pair(l.title, `${fmt(l.qty)}×${fmt(l.unit)} = ${fmt(r2(Number(l.unit) * Number(l.qty)))}`);
 			if (l.note) small(l.note);
 			if (sp.perLine && l.sp) small("البيّاع: " + l.sp);
+			if (l.back) small("مرتجع");
+			if (Number(l.price) !== Number(l.unit)) small("بدل " + fmt(l.price));       // the paper strikes the old price out
+			if (l.discText) small(l.discText);
 		});
 		out.push({ kind: "line" });
 		if (sums.list != null && (sums.lineDisc || sums.invDisc || sums.rounding)) pair("قبل الخصم", fmt(sums.list));
@@ -2734,6 +2735,10 @@ ${
 	}
 
 	// ------------------------------------------------------------------ 80 mm receipt
+	// what the paper copy takes from the settings (cached with the bootstrap, so offline too): the picture takes the same
+	function paperRc(rc) {
+		return Object.assign({ legal: (S.boot && S.boot.legal) || {}, shop: ((S.boot && S.boot.profile) || {}).name || "", receipt: (S.boot && S.boot.receipt) || {} }, rc);
+	}
 	function fillReceipt(rc) {
 		const el = document.getElementById("pp-receipt");
 		el.dataset.invoice = rc.invoice || "";
@@ -2741,7 +2746,7 @@ ${
 		// the legal line from the settings (cached with the bootstrap, so offline too); an empty setting prints nothing
 		const receipt = (S.boot && S.boot.receipt) || {};
 		el.classList.toggle("rc-58", String(receipt.width) === "58");
-		el.innerHTML = receiptHtml(Object.assign({ legal: (S.boot && S.boot.legal) || {}, shop: ((S.boot && S.boot.profile) || {}).name || "", receipt: (S.boot && S.boot.receipt) || {} }, rc));
+		el.innerHTML = receiptHtml(paperRc(rc));
 	}
 	// the paper's width (the owner's setting, 80 or 58 mm): @page cannot follow a class, so its rule is written before printing
 	function setPageSize() {
@@ -2783,7 +2788,20 @@ ${
 			const words = String(text).split(" ");
 			const lines = [];
 			let cur = "";
-			words.forEach((w) => {
+			const splitWord = (w) => {
+				// a word wider than the line (a long code) is cut into pieces that fit
+				const parts = [];
+				let p = "";
+				for (const ch of w) {
+					if (ctx.measureText(p + ch).width > width && p) {
+						parts.push(p);
+						p = ch;
+					} else p += ch;
+				}
+				if (p) parts.push(p);
+				return parts;
+			};
+			[].concat(...words.map((w) => (ctx.measureText(w).width > width ? splitWord(w) : [w]))).forEach((w) => {
 				const t = cur ? cur + " " + w : w;
 				if (ctx.measureText(t).width > width && cur) {
 					lines.push(cur);
@@ -2805,9 +2823,13 @@ ${
 				h += 110;
 			} else if (r.kind === "pair") {
 				const size = r.bold ? 26 : 22;
-				const right = wrap(r.a, size, r.bold, W * 0.58 - pad);
-				plan.push({ r, y: h, right, size });
-				h += right.length * (size + 8);
+				ctx.font = font(size, r.bold);
+				const bw = ctx.measureText(r.b).width;
+				// the amount on the left of the name, or under it when both do not fit side by side (a narrow paper, a long amount)
+				const under = bw > (W - 2 * pad) * 0.5;
+				const right = wrap(r.a, size, r.bold, under ? W - 2 * pad : W - 2 * pad - bw - 16);
+				plan.push({ r, y: h, right, size, under });
+				h += (right.length + (under ? 1 : 0)) * (size + 8);
 			} else {
 				const lines = wrap(r.text, r.size, r.bold, W - 2 * pad);
 				plan.push({ r, y: h, lines });
@@ -2829,13 +2851,17 @@ ${
 				const c = code128(r.text);
 				if (!c) return;
 				const mods = c.widths.split("").reduce((a, n) => a + Number(n), 0);
-				const m = Math.max(1, Math.floor((W - 2 * pad - 20) / mods));
-				let x = Math.floor((W - mods * m) / 2);
-				c.widths.split("").forEach((n, i) => {
-					if (i % 2 === 0) ctx.fillRect(x, p.y + 4, Number(n) * m, 72);
-					x += Number(n) * m;
-				});
-				ctx.font = font(18);
+				// bars of 2 dots or more with their quiet zones (10 modules a side), else the number alone (a 1-dot bar does not scan)
+				const m = Math.floor((W - 2 * pad) / (mods + 20));
+				if (m >= 2) {
+					let x = Math.floor((W - mods * m) / 2);
+					if (x < 10 * m) x = 10 * m;
+					c.widths.split("").forEach((n, i) => {
+						if (i % 2 === 0) ctx.fillRect(x, p.y + 4, Number(n) * m, 72);
+						x += Number(n) * m;
+					});
+				}
+				ctx.font = font(m >= 2 ? 18 : 26, m < 2);
 				ctx.textAlign = "center";
 				ctx.fillText(r.text, W / 2, p.y + 82);
 			} else if (r.kind === "pair") {
@@ -2844,7 +2870,7 @@ ${
 				p.right.forEach((t, i) => ctx.fillText(t, W - pad, p.y + i * (p.size + 8)));
 				ctx.textAlign = "left";
 				ctx.direction = "ltr";
-				ctx.fillText(r.b, pad, p.y);
+				ctx.fillText(r.b, pad, p.under ? p.y + p.right.length * (p.size + 8) : p.y);
 				ctx.direction = "rtl";
 			} else {
 				ctx.font = font(r.size, r.bold);
@@ -2856,16 +2882,35 @@ ${
 	}
 	// the cashier sends the picture with the phone's own share sheet (WhatsApp to the customer, or the printer's app); nothing is sent by us
 	async function shareReceipt(rc) {
+		rc = paperRc(rc);
+		const key = [rc.number, rc.invoice, rc.total, (rc.lines || []).length].join("|");
+		const share = (file) => navigator.share({ files: [file], title: "فاتورة PARIS" });
+		// iOS Safari wants share() straight in the tap: a second tap shares the picture already made, with nothing awaited before it
+		if (S.sharePic && S.sharePic.key === key) {
+			const file = S.sharePic.file;
+			S.sharePic = null;
+			try {
+				await share(file);
+			} catch (e) {
+				if (!e || e.name !== "AbortError") toast("الإرسال ماتمش. اطبع الورقة بدلها.", "err");
+			}
+			return;
+		}
 		const cv = drawReceipt(rc);
 		const blob = await new Promise((resolve) => cv.toBlob(resolve, "image/png"));
+		cv.width = 0;
+		cv.height = 0;                 // frees the canvas (iPhone memory)
 		if (!blob) return toast("الصورة ماتعملتش. اطبع الورقة بدلها.", "err");
 		const name = "paris-" + String(rc.number || rc.invoice || "receipt").replace(/[^A-Za-z0-9-]/g, "") + ".png";
 		const file = new File([blob], name, { type: "image/png" });
 		if (navigator.canShare && navigator.canShare({ files: [file] })) {
 			try {
-				await navigator.share({ files: [file], title: "فاتورة PARIS" });
+				await share(file);
 			} catch (e) {
-				if (!e || e.name !== "AbortError") toast("الإرسال ماتمش. جرب تاني.", "err");
+				if (e && e.name === "NotAllowedError") {
+					S.sharePic = { key, file };
+					toast("الصورة جاهزة: اضغط «إرسال صورة» تاني", "ok");
+				} else if (!e || e.name !== "AbortError") toast("الإرسال ماتمش. جرب تاني.", "err");
 			}
 			return;
 		}
@@ -2878,7 +2923,7 @@ ${
 		setTimeout(() => {
 			URL.revokeObjectURL(a.href);
 			a.remove();
-		}, 1500);
+		}, 60000);
 		toast("الصورة اتحفظت على الجهاز", "ok");
 	}
 
