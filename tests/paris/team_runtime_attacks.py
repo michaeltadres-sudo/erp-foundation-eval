@@ -174,7 +174,7 @@ def _run():
 
 
 def _body(OWNER, OW, T, TC):
-    U = {"sysmgr": make_user("sysmgr", ["System Manager"]), "mgr": make_user("mgr", ["PARIS Branch Manager", "Stock User"]),
+    U = {"sysmgr": make_user("sysmgr", ["System Manager"]), "mgr": make_user("mgr", ["PARIS Branch Manager"]),
          "cashier": make_user("cashier", ["PARIS Cashier"])}
     WA = make_warehouse("A")
     walk = frappe.get_all("Customer", pluck="name", limit=1)[0]
