@@ -32,7 +32,7 @@ def test_the_new_checks_belong_to_their_managers():
 
 def test_weekly_checks_run_on_saturday_or_when_he_asks():
     t = L()
-    assert t.WEEKLY == {"ST3"}
+    assert {"ST3"} <= t.WEEKLY            # D-072: step 7 adds HR1 (weekly); ST3 stays weekly
     assert t.due("ST3", 5, "morning") and not t.due("ST3", 0, "morning") and t.due("ST3", 2, "now")   # Monday is 0, Saturday 5
     assert t.due("RI1", 0, "morning") and t.due("EX2", 3, "morning")
     rr = _fn(PY, "run_round")

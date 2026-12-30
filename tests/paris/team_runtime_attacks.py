@@ -253,6 +253,16 @@ def _body(OWNER, OW, T, TC):
     si = frappe.get_doc({"doctype": "PARIS Sync Issue", "issue_type": "Error", "status": "Open", "pos_profile": PA, "message": f"TEST TEAM {TAG}"})
     si.name = f"TEST-TEAM-SYNC-{TAG}"
     si.db_insert()
+    # step 7: an open price rise and a return waiting for its credit note in branch A (the supplier alerts' own rows)
+    sa_names = []
+    for i, extra in enumerate(({"kind": "Price Change", "old_rate": 100, "new_rate": 112, "difference": 12, "difference_percent": 12, "qty_impact": 240},
+                               {"kind": "Awaiting Credit Note", "return_date": frappe.utils.add_days(frappe.utils.today(), -9), "remaining": 750,
+                                "value": 750, "age_days": 9})):
+        sa = frappe.get_doc(dict({"doctype": "PARIS Supplier Alert", "status": "Open", "supplier": sup[0] if sup else None, "item_code": I1,
+                                  "branch": WA}, **extra))
+        sa.name = f"TEST-TEAM-SA-{TAG}-{i}"
+        sa.db_insert()
+        sa_names.append(sa.name)
     frappe.db.commit()
 
     def mine(check_id, state=None):
@@ -265,8 +275,20 @@ def _body(OWNER, OW, T, TC):
     # D-072: step 3 adds ST3 (weekly, run when he asks), RI1 and RI5 to the built checks; the set grows, nothing else changes
     check("a_round_runs_every_built_check", lambda: ({x["check_id"] for x in r1["results"]} == {"EX1", "EX2", "ST1", "ST4", "RI3", "RI4", "ST3", "RI1", "RI5",
                                                                                                 "FI1", "FI3", "FI4", "FI6", "PU4", "SA1", "SA2",
-                                                                                                "ST5", "ST6", "FI2", "CU1"},
+                                                                                                "ST5", "ST6", "FI2", "CU1", "PU2", "PU3", "FI9", "HR1"},
                                                      str(r1)[:300]))
+    # step 7 (D-072: the round's set above grows by PU2, PU3, FI9, HR1)
+    check("a_price_rise_makes_one_card_with_its_alert", lambda: (len([c for c in mine("PU2") if frappe.db.get_value("PARIS Team Card", c.name, "evidence")
+                                                                       and sa_names[0] in frappe.db.get_value("PARIS Team Card", c.name, "evidence")]) == 1, str(mine("PU2"))))
+    check("a_return_waiting_for_its_credit_note_makes_one_card", lambda: (len([c for c in mine("PU3") if sa_names[1] in (frappe.db.get_value(
+        "PARIS Team Card", c.name, "evidence") or "")]) == 1, str(mine("PU3"))))
+    from paris_erp import month_close as MCL
+    from paris_erp import team_logic as TL
+    m9 = TL.month_to_close(frappe.utils.getdate())
+    want9 = bool(m9) and not MCL.is_locked(COMPANY, frappe.utils.getdate(f"{m9}-01"))
+    got9 = frappe.get_all("PARIS Team Card", filters={"check_id": "FI9", "company": COMPANY, "state": ["!=", "closed"]}, fields=["name", "headline"])
+    check("an_unclosed_last_month_makes_one_card_from_the_5th", lambda: ((len(got9) == 1 and m9 in got9[0].headline) if want9 else not got9, f"{m9} {want9} {got9}"))
+    check("the_attendance_check_runs", lambda: (next(x for x in r1["results"] if x["check_id"] == "HR1")["outcome"] != "failed", ""))
     check("a_short_closing_makes_one_high_card", lambda: (len(mine("FI1")) == 1 and mine("FI1")[0].severity == "High", str(mine("FI1"))))
     check("an_issued_cheque_due_makes_a_high_card", lambda: (len(mine("FI3")) == 1 and mine("FI3")[0].severity == "High", str(mine("FI3"))))
     check("a_late_obligation_makes_a_high_card", lambda: (len(mine("FI6")) == 1 and mine("FI6")[0].severity == "High", str(mine("FI6"))))
@@ -427,6 +449,7 @@ finally:
         for n in frappe.get_all("Purchase Order", filters={"docstatus": 0, "paris_auto_po": ["like", "TEST-%"]}, pluck="name"):
             frappe.db.sql("delete from `tabPurchase Order Item` where `parent` = %s", (n,))
             frappe.db.sql("delete from `tabPurchase Order` where `name` = %s", (n,))
+        frappe.db.sql("update `tabPARIS Supplier Alert` set `status` = 'Cancelled' where `name` like 'TEST-TEAM-SA-%%'")
         frappe.db.sql("update `tabPARIS Transfer Suggestion` set `status` = 'Superseded' where `run_id` like 'TEST-%%' and `status` = 'Open'")
         frappe.db.commit()
     except Exception:  # noqa: BLE001

@@ -24,7 +24,8 @@ def _fn(src, name):
 
 def test_the_managers():
     by = {m["id"]: m["checks"] for m in L().MANAGERS}
-    assert by["stock"] == ("ST1", "ST3", "ST4", "ST5", "ST6") and by["accounts"] == ("FI1", "FI2", "FI3", "FI4", "FI6") and by["customers"] == ("CU1",)
+    assert by["stock"] == ("ST1", "ST3", "ST4", "ST5", "ST6") and by["accounts"][:5] == ("FI1", "FI2", "FI3", "FI4", "FI6") and  # D-072: step 7 appends FI9
+            by["customers"] == ("CU1",)
     for c in ("ST5", "ST6", "FI2", "CU1"):
         assert f'"{c}": {c.lower()}' in CH
 

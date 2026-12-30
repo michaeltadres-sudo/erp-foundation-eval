@@ -26,7 +26,8 @@ def test_the_managers_get_their_checks():
     t = L()
     by = {m["id"]: m["checks"] for m in t.MANAGERS}
     # D-072: step 6 adds FI2 to the accounts manager
-    assert by["accounts"] == ("FI1", "FI2", "FI3", "FI4", "FI6") and by["purchasing"] == ("PU4",)
+    # D-072: step 7 appends FI9 to accounts and puts PU2, PU3 before PU4; the step-4 checks stay
+    assert by["accounts"][:5] == ("FI1", "FI2", "FI3", "FI4", "FI6") and "PU4" in by["purchasing"]
     for c in ("FI1", "FI3", "FI4", "FI6", "PU4"):
         assert f'"{c}": {c.lower()}' in CH
 
