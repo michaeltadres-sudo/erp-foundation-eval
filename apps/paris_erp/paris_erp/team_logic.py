@@ -352,3 +352,81 @@ def safe_name(text, limit=60):
     s = _LINKS.sub("", _TAGS.sub("", str(text or "")))
     s = " ".join(s.replace("<", " ").replace(">", " ").split())
     return s[:limit]
+
+
+# ---------------------------------------------------------------- the morning message and the urgent rule (design 2.9, T4), text only
+MESSAGE_MAX = 1000            # the queue cuts there: cards are dropped from the end, never a line cut
+MESSAGE_TOP = 3
+URGENT_CAP = 5                # High and Critical: 5 a day alone, then one merged message
+QUIET_FROM, QUIET_TO = "00:00", "08:00"
+NOTICE_TEXT = "فريقك راجع. افتح البرنامج تشوف التفاصيل."
+PUSH_TEXTS = {"urgent": "فريقك: حاجة عاجلة محتاجاك", "cards": "فريقك راجع: في حاجات محتاجاك", "all_fine": "فريقك راجع: كله تمام",
+              "could_not_check": "فريقك راجع، وفي حاجة ما قدرش يراجعها"}
+MANAGER_AR = {m["id"]: m["name_ar"] for m in MANAGERS}
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_LONG_NUMBER = re.compile(r"\d{7,}")
+_EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+
+
+def is_quiet(hm):
+    return QUIET_FROM <= str(hm) < QUIET_TO
+
+
+def urgent_decision(card, hm, sent_today):
+    """send / merge / hold / morning. ST1 goes as soon as a count is submitted, outside the cap, and waits for the morning at night; High and
+    Critical go alone up to 5 a day, then merged; at night only Critical goes, the rest waits for the morning message."""
+    if card.get("check_id") == "ST1":
+        return "hold" if is_quiet(hm) else "send"
+    sev = card.get("severity")
+    if sev not in ("High", "Critical"):
+        return "morning"
+    if is_quiet(hm) and sev != "Critical":
+        return "hold"
+    return "send" if int(sent_today or 0) < URGENT_CAP else "merge"
+
+
+def has_forbidden(text, names=()):
+    """A phone (7 digits or more, Arabic or Latin; amounts are written 1,234,567), an e-mail or a known person's name."""
+    t = str(text or "").translate(_ARABIC_DIGITS)
+    if _LONG_NUMBER.search(t) or _EMAIL.search(t):
+        return True
+    low = t.lower()
+    return any(len(str(n or "").strip()) >= 3 and str(n).strip().lower() in low for n in (names or ()))
+
+
+def morning_message(f20_text, open_cards, not_checked=(), names=()):
+    """The morning text (level a): F20's own summary, the top 3 cards (ranked, 2 a manager), the count of the rest, and what could not be
+    checked. Under 1,000 characters: cards dropped from the end and the count corrected. Anything personal: the notice-only text."""
+    cards = [c for c in (open_cards or [])]
+    top = rank(cards, MESSAGE_TOP)
+    not_checked = [str(x) for x in (not_checked or []) if x]
+    if cards:
+        push = PUSH_TEXTS["cards"]
+    else:
+        push = PUSH_TEXTS["could_not_check"] if not_checked else PUSH_TEXTS["all_fine"]
+
+    def compose(shown):
+        lines = ["صباح الخير، فريقك راجع امبارح."]
+        lines += [ln for ln in str(f20_text or "").split("\n")[1:] if ln.strip()]
+        if not cards:
+            lines.append("مفيش حاجة محتاجاك." if not_checked else "كله تمام.")
+        else:
+            lines.append(f"محتاجينك في {len(cards)}:")
+            for i, c in enumerate(shown, 1):
+                urgent = "عاجل، " if c.get("severity") in ("High", "Critical") else ""
+                lines.append(f"{i}. {urgent}{MANAGER_AR.get(c.get('manager'), '')}: {safe_name(c.get('headline'), 200)}")
+            rest = len(cards) - len(shown)
+            if rest:
+                lines.append(f"وفي {rest} حاجة تانية على الشاشة.")
+        if not_checked:
+            lines.append("ما قدرتش أراجع: " + "، ".join(not_checked))
+        return "\n".join(lines)
+
+    shown = list(top)
+    text = compose(shown)
+    while len(text) >= MESSAGE_MAX and shown:
+        shown.pop()
+        text = compose(shown)
+    if len(text) >= MESSAGE_MAX or has_forbidden(text, names):
+        return {"text": NOTICE_TEXT, "push": push, "shown": 0, "rest": len(cards), "fallback": True}
+    return {"text": text, "push": push, "shown": len(shown), "rest": len(cards) - len(shown), "fallback": False}

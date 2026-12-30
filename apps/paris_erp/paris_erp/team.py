@@ -406,6 +406,32 @@ def overview():
             "last_round": dict(last_round[0]) if last_round else None, "state_ar": L.STATE_AR, "outcome_ar": L.OUTCOME_AR}
 
 
+@frappe.whitelist(methods=["GET"])
+def morning_preview():
+    """The owner's preview of the morning message (design 2.9, level a), as it would read now. No sending line is linked, so nothing is queued
+    («no line, no row»): this reads only, writes nothing and sends nothing. F20's dead-stock and stocktake value lines are left out (cost)."""
+    _owner_only()
+    ov = overview()                             # the cards he sees on the screen (_visible): snoozed ones left out
+    cards = [c for c in ov["cards"] if c["manager"] not in L.LEARNING_MANAGERS]
+    not_checked = [m["name_ar"] for m in ov["managers"] if m["id"] not in L.LEARNING_MANAGERS and m["status"] in ("failed", "incomplete", "not_run")]
+    f20, names = "", ()
+    try:
+        from paris_erp import morning_summary as MS
+
+        cfg = dict(MS.settings())
+        cfg["picks"] = [p for p in cfg.get("picks") or [] if p not in ("dead_stock", "stocktake")]
+        f20 = MS.build(None, cfg)["text"]
+        names = MS._people_names()
+    except ImportError:
+        pass
+    except ValueError:
+        f20 = ""                                   # F20's own personal check refused its text: the team part still shows, F20's left out
+        not_checked.append("ملخص الصبح")
+    msg = L.morning_message(f20, cards, not_checked, names=names)
+    return {"text": msg["text"], "push": msg["push"], "shown": msg["shown"], "rest": msg["rest"], "fallback": msg["fallback"],
+            "queued": False, "as_of": ov["as_of"]}
+
+
 def owner_home_card():
     """The badge on /paris-home: how many cards wait for him and how many are urgent (a count, no figure), and whether the team is on."""
     _owner_only()
