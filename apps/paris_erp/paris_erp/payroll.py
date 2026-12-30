@@ -550,7 +550,7 @@ def refuse_request(user, path, fd):
         method = cstr(blind.method_of(path, fd))
     except Exception:  # noqa: BLE001
         method = ""
-    if named & {RATE, ADJ, PIECE, PROD} or method.startswith("paris_erp.payroll.") or path.strip("/") in (PATH, "desk/paris-payroll"):
+    if named & {RATE, ADJ, PIECE, PROD} or method.startswith("paris_erp.payroll.") or method.startswith("paris_erp.manufacturing.") or path.strip("/") in (PATH, "desk/paris-payroll"):
         frappe.local.message_log = []
         _refuse("COMPANY_FIGURES", _("Salaries, bonuses and penalties (personal data) are for the owner and the accountants only (D-036)."))
     return None
