@@ -116,9 +116,13 @@ ${d.snoozed ? `<div class="pt-muted" style="margin-bottom:8px">${esc("مأجّل
 <select class="form-control" data-f="manager"><option value="">كل المديرين</option>${d.managers.filter((m) => m.open).map((m) => `<option value="${esc(m.id)}"${m.id === manager ? " selected" : ""}>${esc(m.name_ar)}</option>`).join("")}</select>
 ${cards.map(cardHtml).join("") || `<div class="pt-card pt-muted">${esc("مفيش كروت هنا")}</div>`}
 ${closed ? `<div class="pt-card"><div class="pt-title">اللي اتحل</div>${closed}</div>` : ""}
+<div class="pt-card"><button class="btn btn-default" data-morning="1">${esc("شوف رسالة الصبح")}</button><div data-morning-box></div></div>
 <div class="pt-muted">آخر تحديث ${esc(lastGood)}</div>`);
 	}
 
+	$main.on("click", "[data-morning]", function () {
+		showMorning(this);
+	});
 	$main.on("change", "select[data-f]", function () {
 		if (this.dataset.f === "branch") branch = this.value;
 		else manager = this.value;
@@ -162,6 +166,23 @@ ${closed ? `<div class="pt-card"><div class="pt-title">اللي اتحل</div>${
 			$main.find(`[data-name="${CSS.escape(card.name)}"] button`).prop("disabled", false);
 		} finally {
 			busy.delete(card.name);
+		}
+	}
+
+	async function showMorning(btn) {
+		const $box = $main.find("[data-morning-box]");
+		if (busy.has("morning")) return;
+		busy.add("morning");
+		btn.disabled = true;
+		try {
+			const m = await withTimeout(frappe.xcall("paris_erp.team.morning_preview", {}, "GET", { silent: true }));
+			$box.html(`<div class="pt-muted" style="margin:8px 0">${esc("دي معاينة بس: الرسالة مش بتتبعت لحد ما يتربط رقم للإرسال.")}</div>
+<div style="white-space:pre-wrap;border:1px solid var(--border-color);border-radius:8px;padding:10px">${esc(m.text)}</div>`);
+		} catch (e) {
+			$box.html(`<div class="pt-muted">${esc("مش قادر يجهّز المعاينة دلوقتي. جرّب تاني.")}</div>`);
+		} finally {
+			busy.delete("morning");
+			btn.disabled = false;
 		}
 	}
 
