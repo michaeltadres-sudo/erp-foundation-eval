@@ -149,3 +149,10 @@ def test_ci_52624335499_a_closed_standing_card_frees_its_key_as_null():
     # close (and the check around it) failed with IntegrityError: the key is now set to NULL in SQL
     cl = _fn(PY, "_close")
     assert "set `open_key` = NULL" in cl and '"open_key"' not in cl.split("_set(")[1].split(")")[0]
+
+
+def test_ci_52635514593_an_updated_card_never_writes_a_null_figure():
+    # a card with no amount (a shift, a sync issue) was inserted as 0 but updated through set_value as NULL: the NOT NULL column refused it
+    # (IntegrityError 1048), so EX2 and RI4 failed from the second round on and their cards never closed; the figures are now numbers
+    up = _fn(PY, "_upsert")
+    assert '"amount": flt(c["amount"])' in up and '"quantity": flt(c["quantity"])' in up

@@ -404,7 +404,8 @@ def _body(OWNER, OW, T, TC):
               lambda path=path, fd=fd: refused(lambda: T.refuse_request("Administrator", path, fd), "COMPANY_FIGURES"))
     check("the_owner_passes_the_route", lambda: (T.refuse_request(OWNER, "/api/method/paris_erp.team.overview", {}) is None, ""))
     check("a_d036_system_manager_cannot_overview", lambda: refused(lambda: as_user("Administrator", lambda: T.overview()), "OWNER_ONLY"))
-    check("the_morning_time_is_checked", lambda: raises(lambda: T.validate_settings(frappe._dict(get=lambda k: "06:00" if k == "team_round_time" else 0, get_doc_before_save=lambda: None)), "BAD_PAYLOAD"))
+    # D-072 (CI 52635514593): the old fake set a "get" key, but a _dict answers .get with dict.get, so 06:00 never reached the check
+    check("the_morning_time_is_checked", lambda: raises(lambda: T.validate_settings(frappe._dict(team_round_time="06:00", team_enabled=0, get_doc_before_save=lambda: None)), "BAD_PAYLOAD"))
     check("nothing_is_sent", lambda: ((frappe.db.count("PARIS WhatsApp Message") if frappe.db.exists("DocType", "PARIS WhatsApp Message") else 0) == wa_, ""))
     _info(json.dumps({"cards": frappe.db.count("PARIS Team Card", {"branch": WA})}))
 
