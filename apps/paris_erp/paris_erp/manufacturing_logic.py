@@ -1,6 +1,9 @@
 """MFG-TRIAL: pure helpers for one model's bill of materials with the owner's piece rates as its stage labour (no Frappe import)."""
 
+import math
+
 MAX_LINES = 100
+MAX_QTY = 100000.0
 
 
 def _r(x):
@@ -47,6 +50,6 @@ def materials_problem(lines):
             q = float(x.get("qty"))
         except (TypeError, ValueError):
             return "BAD_PAYLOAD"
-        if not q > 0:
+        if not math.isfinite(q) or not 0 < q <= MAX_QTY:
             return "BAD_PAYLOAD"
     return None

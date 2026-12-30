@@ -7,10 +7,11 @@ ERPNext's "operating cost per BOM quantity": no workstations, no job cards; the 
 stage with no rate is refused (NO_RATE), never costed at 0. Nothing is submitted: he looks at it and submits it in ERPNext. The Work Order and its stock entries are
 ERPNext's own; the runtime trial checks that they pass this program's stock guards and that the finished piece costs materials + labour."""
 import json
+import math
 
 import frappe
 from frappe import _
-from frappe.utils import cstr, flt
+from frappe.utils import cint, cstr, flt
 
 from paris_erp import manufacturing_logic as L
 from paris_erp.payroll import PIECE, _d036, _is_owner, _month, _refuse
@@ -30,19 +31,24 @@ def draft_bom(item: str, materials, operations, quantity=1, month: str | None = 
         operations = json.loads(operations) if isinstance(operations, str) else operations
     except ValueError:
         _refuse("BAD_PAYLOAD", _("The materials and the stages are lists."), frappe.ValidationError)
-    if L.materials_problem(materials) or not isinstance(operations, list) or not operations or not all(isinstance(o, str) for o in operations):
+    if L.materials_problem(materials) or not isinstance(operations, list) or not operations or len(operations) > L.MAX_LINES \
+            or not all(isinstance(o, str) for o in operations):
         _refuse("BAD_PAYLOAD", _("List the materials (each with a quantity above 0) and the stages."), frappe.ValidationError)
     if not isinstance(item, str) or not frappe.db.exists("Item", item):
         _refuse("NOT_FOUND", _("No such model."), frappe.ValidationError)
+    qty = flt(quantity)
+    if not math.isfinite(qty) or not 0 < qty <= L.MAX_QTY:
+        _refuse("BAD_PAYLOAD", _("The quantity is above 0."), frappe.ValidationError)
     for x in materials:
-        if not frappe.db.exists("Item", x["item_code"]):
+        uom = frappe.db.get_value("Item", x["item_code"], "stock_uom")
+        if not uom:
             _refuse("NOT_FOUND", _("No such material: {0}").format(x["item_code"]), frappe.ValidationError)
+        # review 1 #1: ERPNext refuses a fraction of a whole-number unit only when the BOM is submitted; refuse it here, at the draft
+        if cint(frappe.db.get_value("UOM", uom, "must_be_whole_number")) and flt(x["qty"]) * qty != int(flt(x["qty"]) * qty):
+            _refuse("BAD_PAYLOAD", _("{0} is counted in whole {1}: no fraction.").format(x["item_code"], uom), frappe.ValidationError)
     for o in operations:
         if not frappe.db.exists("Operation", o):
             _refuse("NOT_FOUND", _("No such stage: {0}").format(o), frappe.ValidationError)
-    qty = flt(quantity) or 1
-    if qty <= 0:
-        _refuse("BAD_PAYLOAD", _("The quantity is above 0."), frappe.ValidationError)
     mon = _month(month or str(clock.today())[:7])
     rates = [dict(r) for r in frappe.get_all(PIECE, fields=["operation", "item", "rate", "from_month"], limit_page_length=0)]
     rows, missing = L.piece_operations(rates, operations, item, mon)
@@ -53,7 +59,9 @@ def draft_bom(item: str, materials, operations, quantity=1, month: str | None = 
     if not company or not frappe.db.exists("Company", company):
         _refuse("NOT_FOUND", _("No such company."), frappe.ValidationError)
     cost = L.cost_per_piece([], rows)
-    bom = frappe.get_doc({"doctype": "BOM", "item": item, "quantity": qty, "company": company, "rm_cost_as_per": "Valuation Rate",
+    currency = frappe.get_cached_value("Company", company, "default_currency")
+    bom = frappe.get_doc({"doctype": "BOM", "item": item, "quantity": qty, "company": company, "currency": currency, "conversion_rate": 1,
+                          "rm_cost_as_per": "Valuation Rate",
                           "with_operations": 0, "fg_based_operating_cost": 1, "operating_cost_per_bom_quantity": cost["labour"],
                           "items": [{"item_code": x["item_code"], "qty": flt(x["qty"]) * qty} for x in materials]})
     bom.flags.ignore_permissions = True
