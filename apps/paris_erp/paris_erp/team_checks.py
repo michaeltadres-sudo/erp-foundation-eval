@@ -493,30 +493,40 @@ def pu1(ctx):
     """PU1: items that run out before new goods can arrive (the purchase suggestions' own lines), one card per supplier; High under 7 days."""
     from paris_erp import auto_po as AP
 
-    lines, _notes = AP.compute(AP.settings())
+    lines, notes = AP.compute(AP.settings())
+    sups = sorted({x["supplier"] for x in lines if x.get("supplier")})
+    open_keys = set(frappe.get_all("PARIS Team Card", filters={"check_id": "PU1", "state": ["!=", "closed"]}, pluck="card_key", limit_page_length=0))
+    keep = {s for s in sups if L.card_key("PU1", None, None, s, "") in open_keys}         # review 8 #3: an open card keeps a week's margin
+    drafted = set(AP.open_drafts(sups)) if sups else set()                                # review 8 #1: a draft waiting is PU4's card
     cards = []
-    for sup, g in sorted(L.runout_by_supplier(lines).items()):
+    for sup, g in sorted(L.runout_by_supplier(lines, keep=keep).items()):
+        if sup in drafted:
+            continue
         cards.append(_card("PU1", "S", None, None, sup, "", L.runout_severity(g["min_days"]),
-                           f"{g['items']} صنف من {L.safe_name(sup)} هيخلص قبل ما طلبية جديدة توصل (أقربهم بعد {g['min_days']} يوم)",
+                           f"{g['items']} صنف من {L.safe_name(sup)} هيخلص قبل ما طلبية جديدة توصل ({L.runout_text(g['min_days'])})",
                            ["افتح اقتراحات الشراء واعمل طلبية للمورد ده"], "purchase", quantity=g["items"], amount=g["amount"]))
-    return _done(cards)
+    return _done(cards, complete=not notes, notes=notes)          # review 8 #2: a calculator note (F19 unread) closes nothing
 
 
 def st2(ctx):
     """ST2 (weekly): dead or slow stock per branch (the dead stock screen's own rows), with its top 5 models; no value on the card."""
     from paris_erp import dead_stock as DS
 
-    rows, _notes = DS.compute(DS.branches(), DS.settings(), chain=True)
-    cards = []
-    for b, g in sorted(L.dead_by_branch(rows).items()):
+    rows, notes = DS.compute(DS.branches(), DS.settings(), chain=False)
+    scope = {r["branch"] for r in rows}
+    # review 8 #6: what he already planned this week (the screen's own marks) is left out
+    marks = DS.L.mark_states(DS._marks(DS.L.week_key(getdate(ctx["today"])), set(scope)))
+    cards, skipped = [], False
+    for b, g in sorted(L.dead_by_branch(rows, marked=set(marks)).items()):
         co = frappe.db.get_value("Warehouse", b, "company")
         if not co or (ctx["companies"] and co not in ctx["companies"]):
+            skipped = skipped or not co              # review 8 #5: a branch read but not judged closes nothing
             continue
         top = "، ".join(L.safe_name(m) for m in g["top"])
         cards.append(_card("ST2", "S", co, b, b, "", "Medium", f"{g['items']} صنف واقف في {_branch_name(b)} ({g['qty']:,.0f} قطعة)",
                            [f"أكتر موديلات واقفة: {top}", "قرّر لكل موديل: نقل لفرع بيبيعه أو عرض عليه"], "stock",
                            quantity=g["qty"]))
-    return _done(cards)
+    return _done(cards, complete=not skipped and not notes, notes=notes)
 
 
 def pu2(ctx):

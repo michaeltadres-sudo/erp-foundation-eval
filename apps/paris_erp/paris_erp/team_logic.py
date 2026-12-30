@@ -73,15 +73,21 @@ def runout_days(available, velocity):
     return max(0, int(float(available or 0) * 7 / v))
 
 
-def runout_by_supplier(lines):
+RUNOUT_KEEP_DAYS = 7          # PU1 (review 8 #3): an open card stays while short of the lead days plus a week (no close and reopen at the line)
+
+
+def runout_by_supplier(lines, keep=()):
     """PU1: the purchase suggestions' lines that run out before a new order could arrive (days left under the supplier's lead days) and that
-    need ordering, grouped per supplier: {supplier: {"items", "min_days", "amount"}} (a line with no supplier is the screen's own warning)."""
+    need ordering, grouped per supplier: {supplier: {"items", "min_days", "amount"}} (a line with no supplier is the screen's own warning).
+    keep: suppliers whose card is open; their lines count up to the lead days plus a week."""
+    keep = set(keep or ())
     out = {}
     for x in lines or []:
         if not x.get("supplier") or float(x.get("suggested") or 0) <= 0:
             continue
         d = runout_days(x.get("available"), x.get("velocity"))
-        if d is None or d >= int(x.get("lead_days") or 0):
+        limit = int(x.get("lead_days") or 0) + (RUNOUT_KEEP_DAYS if x["supplier"] in keep else 0)
+        if d is None or d >= limit:
             continue
         g = out.setdefault(x["supplier"], {"items": 0, "min_days": d, "amount": 0.0})
         g["items"] += 1
@@ -90,24 +96,34 @@ def runout_by_supplier(lines):
     return out
 
 
+def runout_text(min_days):
+    return "فيه صنف خلص خلاص" if int(min_days) <= 0 else f"أقربهم بعد {int(min_days)} يوم"
+
+
 def runout_severity(min_days):
     return "High" if int(min_days) < RUNOUT_HIGH_DAYS else "Medium"
 
 
-def dead_by_branch(rows):
-    """ST2: the dead stock screen's branch rows (the chain rows left out), per branch: {branch: {"items", "qty", "top": 5 models by pieces}}."""
-    out = {}
+def dead_by_branch(rows, marked=()):
+    """ST2: the dead stock screen's branch rows (one per item and branch; the chain rows left out), per branch: {branch: {"items" (items, not
+    models), "qty", "top": 5 models by pieces, "planned": items he already marked this week}}. A branch where every item is planned has no card."""
+    marked = set(marked or ())
+    out, planned = {}, {}
     for r in rows or []:
         if r.get("chain") or not r.get("branch"):
+            continue
+        if (r["branch"], r.get("item_code")) in marked:
+            planned[r["branch"]] = planned.get(r["branch"], 0) + 1
             continue
         g = out.setdefault(r["branch"], {"items": 0, "qty": 0.0, "_m": {}})
         g["items"] += 1
         g["qty"] += float(r.get("qty") or 0)
         m = str(r.get("model") or r.get("item_code") or "")
         g["_m"][m] = g["_m"].get(m, 0.0) + float(r.get("qty") or 0)
-    for g in out.values():
+    for b, g in out.items():
         g["top"] = [m for m, _q in sorted(g.pop("_m").items(), key=lambda kv: (-kv[1], kv[0]))[:DEAD_TOP]]
         g["qty"] = round(g["qty"], 2)
+        g["planned"] = planned.get(b, 0)
     return out
 
 
