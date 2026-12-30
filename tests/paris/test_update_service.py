@@ -43,3 +43,16 @@ def test_review1_a_new_version_does_not_replace_the_service_mid_update():
     s = (ROOT / "deploy/trial/server_setup.sh").read_text(encoding="utf-8")
     i = s.rindex('update_service/service.py" /usr/local/lib/paris-update/service.py')
     assert "[ -e /var/lib/paris-update/current.json ]" in s[i - 900:i] and "/usr/local/lib/paris-update/service.py.next" in s[i - 900:i]
+
+
+def test_review1_going_back_works_without_the_internet():
+    """review 1 #3: with PARIS_GOING_BACK=1 (set by the update service when it goes back) the setup leaves the packages as they are and a
+    failed https check is a note when the program answers on the server itself; any other run is unchanged."""
+    s = (ROOT / "deploy/trial/server_setup.sh").read_text(encoding="utf-8")
+    i = s.index('if [ "${PARIS_GOING_BACK:-}" = 1 ]')
+    assert "apt-get update" in s[i:i + 600] and s[i:i + 600].index("else") < s[i:i + 600].index("apt-get update")
+    t = (ROOT / "deploy/trial/trial_up.sh").read_text(encoding="utf-8")
+    assert '[ "${PARIS_GOING_BACK:-}" = 1 ] && ping_ok 1' in t
+    assert t.index("PARIS_GOING_BACK") < t.index('[ "$code" = 200 ] || { say "STOP: the https page')
+    svc = (SVC / "service.py").read_text(encoding="utf-8")
+    assert "PARIS_GOING_BACK" in svc and "service.py.next" in svc
