@@ -357,64 +357,99 @@ def safe_name(text, limit=60):
 # ---------------------------------------------------------------- the morning message and the urgent rule (design 2.9, T4), text only
 MESSAGE_MAX = 1000            # the queue cuts there: cards are dropped from the end, never a line cut
 MESSAGE_TOP = 3
-URGENT_CAP = 5                # High and Critical: 5 a day alone, then one merged message
-QUIET_FROM, QUIET_TO = "00:00", "08:00"
+HEADLINE_MAX = 200            # a longer headline is never cut: that card stays on the screen and is counted
+URGENT_CAP = 5                # High and Critical: 5 a day alone, then ONE merged message, then the morning message
+QUIET_FROM, QUIET_TO = 0, 8 * 60
 NOTICE_TEXT = "فريقك راجع. افتح البرنامج تشوف التفاصيل."
+COST_CHECKS = {"PU2", "FI7", "PU5"}           # the design's "$" cards: their own words are cost, never in a message at level (a)
+COST_LINE = "في حاجة عن الأسعار والتكلفة، شوفها على الشاشة"
+# cards whose headline names a supplier: a fixed line in the message (a name in a message makes it the notice text)
+MESSAGE_LINES = {"PU1": "أصناف هتخلص قبل ما الطلبية توصل", "PU3": "مرتجع لمورد لسه مستني إشعار الخصم", "PU4": "طلب شراء مستني موافقتك"}
+F20_CUT_LINE = "الملخص كامل على الشاشة."
+F20_EMPTY = "لا توجد أرقام متاحة"
 PUSH_TEXTS = {"urgent": "فريقك: حاجة عاجلة محتاجاك", "cards": "فريقك راجع: في حاجات محتاجاك", "all_fine": "فريقك راجع: كله تمام",
               "could_not_check": "فريقك راجع، وفي حاجة ما قدرش يراجعها"}
 MANAGER_AR = {m["id"]: m["name_ar"] for m in MANAGERS}
 _ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_DIGIT_GAP = re.compile(r"(?<=\d)[ \-\u2013.](?=\d)")
 _LONG_NUMBER = re.compile(r"\d{7,}")
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 
 
+def _minutes(hm):
+    try:
+        h, m = str(hm).strip().split(":")[:2]
+        return int(h) * 60 + int(m)
+    except (ValueError, TypeError):
+        return None
+
+
 def is_quiet(hm):
-    return QUIET_FROM <= str(hm) < QUIET_TO
+    m = _minutes(hm)
+    return m is not None and QUIET_FROM <= m < QUIET_TO
 
 
-def urgent_decision(card, hm, sent_today):
-    """send / merge / hold / morning. ST1 goes as soon as a count is submitted, outside the cap, and waits for the morning at night; High and
-    Critical go alone up to 5 a day, then merged; at night only Critical goes, the rest waits for the morning message."""
+def urgent_decision(card, hm, sent_today, merged_sent=False):
+    """send / merge / morning. ST1 goes as soon as a count is submitted, outside the cap, and waits for the morning message at night; High and
+    Critical go alone up to 5 a day, the sixth starts ONE merged message, the rest wait for the morning message; at night only Critical goes."""
     if card.get("check_id") == "ST1":
-        return "hold" if is_quiet(hm) else "send"
+        return "morning" if is_quiet(hm) else "send"
     sev = card.get("severity")
     if sev not in ("High", "Critical"):
         return "morning"
     if is_quiet(hm) and sev != "Critical":
-        return "hold"
-    return "send" if int(sent_today or 0) < URGENT_CAP else "merge"
+        return "morning"
+    if int(sent_today or 0) < URGENT_CAP:
+        return "send"
+    return "morning" if merged_sent else "merge"
 
 
 def has_forbidden(text, names=()):
-    """A phone (7 digits or more, Arabic or Latin; amounts are written 1,234,567), an e-mail or a known person's name."""
-    t = str(text or "").translate(_ARABIC_DIGITS)
-    if _LONG_NUMBER.search(t) or _EMAIL.search(t):
-        return True
+    """'phone' (7 digits or more, Arabic, Persian or Latin, also split by spaces or dashes; dates and amounts written 1,234,567 pass), 'email',
+    'name' (a known person's or supplier's name, as a whole word), or False."""
+    t = _ISO_DATE.sub(" ", str(text or "").translate(_ARABIC_DIGITS))
+    if _LONG_NUMBER.search(_DIGIT_GAP.sub("", t)):
+        return "phone"
+    if _EMAIL.search(t):
+        return "email"
     low = t.lower()
-    return any(len(str(n or "").strip()) >= 3 and str(n).strip().lower() in low for n in (names or ()))
+    for n in names or ():
+        n = str(n or "").strip().lower()
+        if len(n) >= 3 and re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", low):
+            return "name"
+    return False
+
+
+def _card_line(i, c):
+    urgent = "عاجل، " if c.get("severity") in ("High", "Critical") else ""
+    cid = c.get("check_id")
+    words = COST_LINE if cid in COST_CHECKS else MESSAGE_LINES.get(cid) or str(c.get("headline") or "")
+    return f"{i}. {urgent}{MANAGER_AR.get(c.get('manager'), '')}: {words}"
 
 
 def morning_message(f20_text, open_cards, not_checked=(), names=()):
     """The morning text (level a): F20's own summary, the top 3 cards (ranked, 2 a manager), the count of the rest, and what could not be
-    checked. Under 1,000 characters: cards dropped from the end and the count corrected. Anything personal: the notice-only text."""
-    cards = [c for c in (open_cards or [])]
-    top = rank(cards, MESSAGE_TOP)
+    checked. Under 1,000 characters: cards dropped from the end and the count corrected, then F20's last lines; a line is never cut. Anything
+    personal: the notice-only text (`why` names the check that fired)."""
+    cards = list(open_cards or [])
+    fits = [c for c in cards if c.get("check_id") in COST_CHECKS or c.get("check_id") in MESSAGE_LINES
+            or len(safe_name(c.get("headline"), 10000)) <= HEADLINE_MAX]
+    top = rank(fits, MESSAGE_TOP)
     not_checked = [str(x) for x in (not_checked or []) if x]
     if cards:
         push = PUSH_TEXTS["cards"]
     else:
         push = PUSH_TEXTS["could_not_check"] if not_checked else PUSH_TEXTS["all_fine"]
+    f20 = [ln for ln in str(f20_text or "").split("\n")[1:] if ln.strip() and F20_EMPTY not in ln]
 
-    def compose(shown):
-        lines = ["صباح الخير، فريقك راجع امبارح."]
-        lines += [ln for ln in str(f20_text or "").split("\n")[1:] if ln.strip()]
+    def compose(shown, f20_lines, cut):
+        lines = ["صباح الخير، فريقك راجع امبارح."] + f20_lines + ([F20_CUT_LINE] if cut else [])
         if not cards:
             lines.append("مفيش حاجة محتاجاك." if not_checked else "كله تمام.")
         else:
             lines.append(f"محتاجينك في {len(cards)}:")
-            for i, c in enumerate(shown, 1):
-                urgent = "عاجل، " if c.get("severity") in ("High", "Critical") else ""
-                lines.append(f"{i}. {urgent}{MANAGER_AR.get(c.get('manager'), '')}: {safe_name(c.get('headline'), 200)}")
+            lines += [_card_line(i, c) for i, c in enumerate(shown, 1)]
             rest = len(cards) - len(shown)
             if rest:
                 lines.append(f"وفي {rest} حاجة تانية على الشاشة.")
@@ -422,11 +457,19 @@ def morning_message(f20_text, open_cards, not_checked=(), names=()):
             lines.append("ما قدرتش أراجع: " + "، ".join(not_checked))
         return "\n".join(lines)
 
-    shown = list(top)
-    text = compose(shown)
+    shown, lines, cut = list(top), list(f20), False
+    text = compose(shown, lines, cut)
+    while len(text) >= MESSAGE_MAX and len(shown) > 1:
+        shown.pop()
+        text = compose(shown, lines, cut)
+    while len(text) >= MESSAGE_MAX and lines:
+        lines.pop()
+        cut = True
+        text = compose(shown, lines, cut)
     while len(text) >= MESSAGE_MAX and shown:
         shown.pop()
-        text = compose(shown)
-    if len(text) >= MESSAGE_MAX or has_forbidden(text, names):
-        return {"text": NOTICE_TEXT, "push": push, "shown": 0, "rest": len(cards), "fallback": True}
-    return {"text": text, "push": push, "shown": len(shown), "rest": len(cards) - len(shown), "fallback": False}
+        text = compose(shown, lines, cut)
+    why = has_forbidden(text, names) or ("too_long" if len(text) >= MESSAGE_MAX else False)
+    if why:
+        return {"text": NOTICE_TEXT, "push": push, "shown": 0, "rest": len(cards), "fallback": True, "why": why}
+    return {"text": text, "push": push, "shown": len(shown), "rest": len(cards) - len(shown), "fallback": False, "why": None}

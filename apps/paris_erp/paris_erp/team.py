@@ -409,27 +409,35 @@ def overview():
 @frappe.whitelist(methods=["GET"])
 def morning_preview():
     """The owner's preview of the morning message (design 2.9, level a), as it would read now. No sending line is linked, so nothing is queued
-    («no line, no row»): this reads only, writes nothing and sends nothing. F20's dead-stock and stocktake value lines are left out (cost)."""
+    («no line, no row»): no message and no row is written and nothing is sent (an F20 source that fails may leave its own error log row).
+    F20's dead-stock and stocktake value lines are left out (cost)."""
     _owner_only()
     ov = overview()                             # the cards he sees on the screen (_visible): snoozed ones left out
     cards = [c for c in ov["cards"] if c["manager"] not in L.LEARNING_MANAGERS]
     not_checked = [m["name_ar"] for m in ov["managers"] if m["id"] not in L.LEARNING_MANAGERS and m["status"] in ("failed", "incomplete", "not_run")]
-    f20, names = "", ()
+    lr = ov["last_round"] or {}
+    if cstr(lr.get("day")) != cstr(getdate(_ctx()["today"])):
+        not_checked.append("مراجعة النهارده لسه ما خلصتش")      # review 10 #11: «كله تمام» only after today's round
+    names = list(frappe.get_all("Supplier", pluck="supplier_name", limit_page_length=5000))
+    f20 = ""
     try:
         from paris_erp import morning_summary as MS
 
+        names += list(MS._people_names() or [])
         cfg = dict(MS.settings())
         cfg["picks"] = [p for p in cfg.get("picks") or [] if p not in ("dead_stock", "stocktake")]
         f20 = MS.build(None, cfg)["text"]
-        names = MS._people_names()
     except ImportError:
         pass
-    except ValueError:
-        f20 = ""                                   # F20's own personal check refused its text: the team part still shows, F20's left out
+    except frappe.ValidationError:
+        frappe.clear_messages()                 # review 10 #1: damaged F20 settings: F20 could not be checked
         not_checked.append("ملخص الصبح")
+    except ValueError:
+        # review 10 #2: F20's own personal check refused its text: the design's fallback, the notice-only text
+        return {"text": L.NOTICE_TEXT, "push": L.PUSH_TEXTS["cards" if cards else "could_not_check"], "shown": 0, "rest": len(cards),
+                "fallback": True, "why": "f20", "queued": False, "as_of": ov["as_of"]}
     msg = L.morning_message(f20, cards, not_checked, names=names)
-    return {"text": msg["text"], "push": msg["push"], "shown": msg["shown"], "rest": msg["rest"], "fallback": msg["fallback"],
-            "queued": False, "as_of": ov["as_of"]}
+    return dict(msg, queued=False, as_of=ov["as_of"])
 
 
 def owner_home_card():
