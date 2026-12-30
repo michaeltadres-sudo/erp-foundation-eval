@@ -92,9 +92,12 @@ frappe.pages["paris-payroll"].on_page_load = function (wrapper) {
 			if (x.left) n.push("ساب الشغل قبل الشهر ده، فمالوش مرتب فيه");
 			if (x.leaves_this_month) n.push("ساب الشغل في الشهر ده: المرتب كامل في الكشف، القرار عندك");
 			if (!x.employee) n.push("بياع مالوش ملف موظف");
+			if (x.piece_no_rate && x.piece_no_rate.length) n.push("مراحل مالهاش سعر قطعة لسه، فأجرها صفر: " + x.piece_no_rate.join("، "));
+			if (x.piece_mode_mismatch) n.push("له أيام قطع متوافق عليها، بس مرتبه الشهر ده شهري، فالقطع مش محسوبة: القرار عندك");
+			if (x.pieces_made || x.pieces_defective) n.push(`عمل ${x.pieces_made || 0} قطعة، منهم ${x.pieces_defective || 0} بايظة`);
 			return n.map((t) => `<div class="small" style="color:var(--orange-600)">${esc(t)}</div>`).join("");
 		};
-		const cols = ["employee_name", "salary", "commission_paid", "commission_held", "bonuses", "penalties", "advance", "net"];
+		const cols = ["employee_name", "salary", "commission_paid", "commission_held", "piece_pay", "bonuses", "penalties", "advance", "net"];
 		const head = cols.map((c) => `<th>${esc(L[c] || c)}</th>`).join("");
 		const rows = r.rows.map((x) => "<tr>" + cols.map((c) => `<td>${c === "employee_name" ? esc(x[c]) + `<div class="text-muted small">${esc(x.branch || "")}</div>` + note(x) : num(x[c])}</td>`).join("") + "</tr>").join("");
 		$body.get(0).innerHTML = `<div class="text-muted small" style="margin-bottom:8px">${esc("العمولة من قاعدة كل بياع في شاشة البياعين، ومحجوز منها " + r.commission_held_percent + "% للمرتجع لآخر الموسم. الكشف بيحسب بس، الصرف عندك.")}</div>

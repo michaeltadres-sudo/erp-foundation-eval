@@ -149,7 +149,12 @@ def validate_piece_rate(doc, method=None):
     if doc.item and not frappe.db.exists("Item", doc.item):
         _refuse("NOT_FOUND", _("No such model."), frappe.ValidationError)
     # one rate per stage, model and month, held by the database (a unique key: an empty model is written, never NULL)
-    doc.rate_key = f"{doc.operation}|{doc.item or ''}|{doc.from_month}"
+    # review 1 #8: a hash, so a long stage and a long model fit; a second rate for the same key is refused by name (the database still holds it)
+    import hashlib
+
+    doc.rate_key = hashlib.sha1(f"{doc.operation}|{doc.item or ''}|{doc.from_month}".encode()).hexdigest()
+    if frappe.db.exists(PIECE, {"rate_key": doc.rate_key, "name": ["!=", doc.name or ""]}):
+        _refuse("DUPLICATE", _("This stage and model already has a rate from this month: change that one."), frappe.ValidationError)
     before = None if doc.is_new() else doc.get_doc_before_save()
     if before and (before.operation, before.item, before.from_month) != (doc.operation, doc.item, doc.from_month):
         _refuse("PAY_LOCKED", _("A rate keeps its stage, model and month: set a new one from a new month."), frappe.ValidationError)
@@ -208,16 +213,25 @@ def record_production(employee: str, operation: str, work_date: str, good_qty=No
         _refuse("NOT_FOUND", _("No such model."), frappe.ValidationError)
     if L.log_problem(good_qty, defective_qty):
         _refuse("BAD_PAYLOAD", _("Pieces are whole numbers, none below 0, at least one."), frappe.ValidationError)
+    if not work_date or not isinstance(work_date, str):          # review 1 #6: getdate reads an empty day as today
+        _refuse("BAD_PAYLOAD", _("A day is YYYY-MM-DD."), frappe.ValidationError)
     try:
         day = getdate(work_date)
     except Exception:  # noqa: BLE001
         _refuse("BAD_PAYLOAD", _("A day is YYYY-MM-DD."), frappe.ValidationError)
     if day > getdate(clock.today()):
         _refuse("FUTURE", _("A day that has not come yet is not recorded."), frappe.ValidationError)
+    if str(day) < L.oldest_day(clock.today()):
+        _refuse("TOO_OLD", _("A day before last month is not recorded: that sheet is already done."), frappe.ValidationError)
     if any(same_user(u, user) for u in _emp_users(employee)):
         _refuse("SELF", _("Nobody records his own pieces."))
     if _pay_mode(employee, str(day)[:7]) != "Piece":
         _refuse("NOT_PIECE", _("This worker is not paid by the piece that month (the owner sets it on his pay)."), frappe.ValidationError)
+    # review 1 #5: one worker, day, stage and model is recorded once; two supervisors at once wait on the worker's row
+    frappe.db.sql("select `name` from `tabEmployee` where `name` = %s for update", (employee,))
+    if frappe.get_all(PROD, filters={"employee": employee, "work_date": day, "operation": operation, "item": item or ["is", "not set"],
+                                     "status": ["in", ["Pending", "Approved"]]}, limit=1):
+        _refuse("DUPLICATE", _("This day is already recorded for this worker at this stage: decide that one, or reject it first."), frappe.ValidationError)
     doc = frappe.get_doc({"doctype": PROD, "work_date": day, "employee": employee, "operation": operation, "item": item or None,
                           "good_qty": flt(good_qty), "defective_qty": flt(defective_qty), "status": "Pending", "note": cstr(note).strip()[:500] or None,
                           "recorded_by": user})
@@ -240,7 +254,7 @@ def decide_production(name: str, approve, note: str | None = None):
     _d036(user, _("Pay"))
     if not _is_owner(user):
         PR.require("PROD-APPROVE", ACTIONS["PROD-APPROVE"], _("Approving the pieces of a worker"), user=user)
-    row = frappe.db.sql(f"select `name`, `status`, `recorded_by`, `employee` from `tab{PROD}` where `name` = %s for update", (name,), as_dict=True)
+    row = frappe.db.sql(f"select `name`, `status`, `recorded_by`, `employee`, `work_date` from `tab{PROD}` where `name` = %s for update", (name,), as_dict=True)
     if not row:
         _refuse("NOT_FOUND", _("No such production day."), frappe.ValidationError)
     r = row[0]
@@ -248,6 +262,8 @@ def decide_production(name: str, approve, note: str | None = None):
         _refuse("PAY_LOCKED", _("This one is already decided."), frappe.ValidationError)
     if same_user(r.recorded_by, user) or any(same_user(u, user) for u in _emp_users(r.employee)):
         _refuse("SELF", _("Who recorded the pieces, or the worker himself, does not decide them."))
+    if ok and _pay_mode(r.employee, str(r.work_date)[:7]) != "Piece":     # review 1 #2: never pieces on top of a salary
+        _refuse("NOT_PIECE", _("This worker is no longer paid by the piece that month: reject this day, or the owner changes his pay first."), frappe.ValidationError)
     if not ok:
         RQ.check(note, 10, _("Rejecting a production day"), PROD, name)
     doc = frappe.get_doc(PROD, name)
@@ -472,6 +488,8 @@ def monthly_sheet(month: str):
         prow = frappe.db.sql("select `value` from `tabSingles` where `doctype` = 'PARIS Settings' and `field` = 'piece_defect_pay'")
         piece = L.piece_pay([dict(x) for x in logs], [dict(x) for x in frappe.get_all(PIECE, fields=["operation", "item", "rate", "from_month"], limit_page_length=0)],
                             mon, prow[0][0] if prow else "None")
+    # review 1 #2: a month the owner turned back to a monthly salary pays no pieces (flagged for him), never both
+    mismatch = {e for e in piece if _pay_mode(e, mon) != "Piece"}
     emps = set(pieces) | set(adj) | set(adv) | set(piece) | {e for e, rs in rates.items() if L.salary_for(rs, mon) > 0}
     info = {e.name: e for e in frappe.get_all("Employee", filters={"name": ["in", list(emps) or [""]]}, fields=["name", "employee_name", "status", "relieving_date"])}
     # who left before the month starts is off the sheet unless the month still pays him something (review 1 #11)
@@ -488,11 +506,13 @@ def monthly_sheet(month: str):
         sal = 0.0 if e in left else L.salary_for(rates.get(e, []), mon)
         b, p = (adj.get(e) or {}).get("Bonus", 0.0), (adj.get(e) or {}).get("Penalty", 0.0)
         pc = piece.get(e) or {"amount": 0.0, "good": 0, "defective": 0, "no_rate": []}
+        if e in mismatch:
+            pc = dict(pc, amount=0.0)
         rows.append({"employee": e, "employee_name": names.get(e) or e, "branch": _emp_branch(e), "salary": sal, "pieces": L.whole(pieces.get(e, 0.0)),
                      "commission_gross": c["gross"], "commission_held": c["held"], "commission_paid": c["paid"], "bonuses": b, "penalties": p,
                      "piece_pay": pc["amount"], "pieces_made": pc["good"], "pieces_defective": pc["defective"], "piece_no_rate": pc["no_rate"],
                      "advance": adv.get(e, 0.0), "net": L.net_row(sal, c["paid"], b, p, adv.get(e, 0.0), piece=pc["amount"]), "no_commission_rule": e in emp_norule,
-                     "left": e in left, "leaves_this_month": e in leaving})
+                     "left": e in left, "leaves_this_month": e in leaving, "piece_mode_mismatch": e in mismatch})
     for name, s in sorted(sp_only.items()):
         c = L.held_split(s["due"], held)
         rows.append({"employee": None, "employee_name": s["name"], "branch": s["branch"], "salary": 0.0, "pieces": L.whole(s["pieces"]), "commission_gross": c["gross"],

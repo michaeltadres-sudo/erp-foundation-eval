@@ -79,6 +79,13 @@ def piece_pay(logs, rates, mon, defect_setting):
     return out
 
 
+def oldest_day(today):
+    """PIECE-1 review 1 #6: the first day a production day may be recorded for: the start of the previous month (an older sheet is not rewritten)."""
+    y, m = int(str(today)[:4]), int(str(today)[5:7])
+    y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    return f"{y:04d}-{m:02d}-01"
+
+
 def log_problem(good, defective):
     """Whole pieces, none negative, at least one, at most MAX_PIECES a day."""
     try:
@@ -101,10 +108,11 @@ def adjustment_problem(kind, amount, reason):
 
 
 AR = {"employee_name": "الموظف", "branch": "الفرع", "salary": "المرتب", "pieces": "قطع مبيعة", "commission_gross": "العمولة",
-      "commission_held": "محجوز للمرتجع", "commission_paid": "العمولة المصروفة", "piece_pay": "أجر القطعة", "bonuses": "مكافآت", "penalties": "خصومات",
+      "commission_held": "محجوز للمرتجع", "commission_paid": "العمولة المصروفة", "piece_pay": "أجر القطعة", "pieces_made": "قطع اتعملت",
+      "pieces_defective": "قطع بايظة", "piece_no_rate": "مراحل مالهاش سعر", "bonuses": "مكافآت", "penalties": "خصومات",
       "advance": "قسط السلفة", "net": "الصافي"}
-COLUMNS = ("employee_name", "branch", "salary", "pieces", "commission_gross", "commission_held", "commission_paid", "piece_pay", "bonuses", "penalties",
-           "advance", "net")
+COLUMNS = ("employee_name", "branch", "salary", "pieces", "commission_gross", "commission_held", "commission_paid", "piece_pay", "pieces_made",
+           "pieces_defective", "piece_no_rate", "bonuses", "penalties", "advance", "net")
 
 
 def csv_text(rows):
@@ -114,5 +122,6 @@ def csv_text(rows):
     w = csv.writer(buf)
     w.writerow([AR[c] for c in COLUMNS])
     for r in rows:
-        w.writerow([("'" + str(r.get(c) or "")) if c in ("employee_name", "branch") and str(r.get(c) or "")[:1] in ("=", "+", "-", "@", "\t", "\r") else r.get(c) for c in COLUMNS])
+        r = dict(r, piece_no_rate="، ".join(str(x) for x in (r.get("piece_no_rate") or [])))
+        w.writerow([("'" + str(r.get(c) or "")) if c in ("employee_name", "branch", "piece_no_rate") and str(r.get(c) or "")[:1] in ("=", "+", "-", "@", "\t", "\r") else r.get(c) for c in COLUMNS])
     return "\ufeff" + buf.getvalue()
