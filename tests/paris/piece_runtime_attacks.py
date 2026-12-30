@@ -5,6 +5,7 @@ someone else decides them (never who recorded them, never the worker; once; a re
 pay sheet adds the approved days at the month's rate, a defective piece as the owner's setting says, a stage with no rate flagged; who reads what.
 Script shape: one raw string run by exec() in a fresh namespace."""
 SRC = r'''
+import json
 import secrets
 
 import frappe
@@ -231,6 +232,18 @@ def _run():
     frappe.db.commit()
     check("a_rejection_needs_a_reason", lambda: raises(lambda: as_user(U["boss"], lambda: PY.decide_production(L4["name"], 0, "")), "REASON"))
     as_user(U["boss"], lambda: PY.decide_production(L4["name"], 0, why()))
+    frappe.db.commit()
+    # PIECE-2: the factory's phone screen
+    L6 = rec(U["sup"], E["piece"], OPS["cut"], 12, item=M1)
+    frappe.db.commit()
+    fs, fb = as_user(U["sup"], lambda: PY.production_form()), as_user(U["boss"], lambda: PY.production_form())
+    ws = {w["employee"] for w in fs["workers"]}
+    check("the_form_lists_the_piece_workers_only", lambda: (E["piece"] in ws and E["monthly"] not in ws and E["sup"] not in ws, str(ws)))
+    check("the_supervisor_has_nothing_to_decide", lambda: (fs["can_record"] and not fs["can_decide"] and not fs["waiting"], ""))
+    check("the_manager_sees_the_day_waiting", lambda: (L6["name"] in {w["name"] for w in fb["waiting"]}, ""))
+    check("the_form_carries_no_money", lambda: (not any(k in json.dumps(fb, default=str) for k in ('"rate"', "salary", "piece_pay")), ""))
+    check("a_branch_manager_has_no_factory_form", lambda: refused(lambda: as_user(U["mgr"], lambda: PY.production_form()), "NOT_ALLOWED"))
+    as_user(U["boss"], lambda: PY.decide_production(L6["name"], 0, why()))
     frappe.db.commit()
 
     def sheet_row(user=None):
