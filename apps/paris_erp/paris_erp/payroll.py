@@ -283,10 +283,10 @@ def decide_production(name: str, approve, note: str | None = None):
 @frappe.whitelist(methods=["GET"])
 def production_form():
     """PIECE-2: what the factory's phone screen needs, no money on it. For who may record (the owner, PROD-RECORD): the workers paid by the
-    piece this month and the stages. For who may decide (the owner, PROD-APPROVE): the days waiting, never the ones he recorded, never about
-    himself (the same checks as decide_production)."""
+    piece this month (never himself) and the stages. For who may decide (the owner, PROD-APPROVE): the days waiting, never the ones he recorded,
+    never about himself (the same checks as decide_production, which checks again). Review 1 #1: a few queries in all, not some per worker."""
     from paris_erp import clock
-    from paris_erp.owner import same_user
+    from paris_erp.owner import stored_name
 
     user = frappe.session.user
     if not user or user == "Guest":
@@ -297,20 +297,42 @@ def production_form():
     can_decide = own or PR.decide(user, "PROD-APPROVE", ACTIONS["PROD-APPROVE"]) == "Grant"
     if not (can_record or can_decide):
         _refuse("NOT_ALLOWED", _("Recording or approving the pieces of workers: you do not have this right (the owner can give it)."))
-    mon = str(clock.today())[:7]
-    workers, stages = [], []
+    me = cstr(stored_name(user) or user).strip().casefold()
+    today = str(clock.today())
+    mon = today[:7]
+
+    def logins(emps):
+        out = {}
+        for e in frappe.get_all("Employee", filters={"name": ["in", list(emps) or [""]]}, fields=["name", "user_id"], limit_page_length=0):
+            if e.user_id:
+                out.setdefault(e.name, set()).add(cstr(e.user_id).strip().casefold())
+        for x in frappe.get_all(SP, filters={"employee": ["in", list(emps) or [""]]}, fields=["employee", "paris_user"], limit_page_length=0):
+            if x.paris_user:
+                out.setdefault(x.employee, set()).add(cstr(x.paris_user).strip().casefold())
+        return out
+
+    workers, stages, more = [], [], False
     if can_record:
-        emps = frappe.get_all("Employee", filters={"status": "Active"}, fields=["name", "employee_name"], order_by="employee_name asc", limit_page_length=2000)
-        workers = [{"employee": e.name, "employee_name": e.employee_name} for e in emps
-                   if _pay_mode(e.name, mon) == "Piece" and not any(same_user(u, user) for u in _emp_users(e.name))]
-        stages = frappe.get_all("Operation", pluck="name", order_by="name asc", limit_page_length=500)
+        latest = {}
+        for r in frappe.get_all(RATE, filters={"from_month": ["<=", mon]}, fields=["employee", "pay_mode", "from_month"], limit_page_length=0):
+            if r.employee not in latest or str(r.from_month) > str(latest[r.employee].from_month):
+                latest[r.employee] = r
+        piece = {e for e, r in latest.items() if (r.pay_mode or "Monthly") == "Piece"}
+        emps = frappe.get_all("Employee", filters={"status": "Active", "name": ["in", sorted(piece) or [""]]}, fields=["name", "employee_name"],
+                              order_by="employee_name asc", limit_page_length=0)
+        mine = logins([e.name for e in emps])
+        workers = [{"employee": e.name, "employee_name": e.employee_name} for e in emps if me not in mine.get(e.name, set())]
+        stages = frappe.get_all("Operation", pluck="name", order_by="name asc", limit_page_length=0)
     waiting = []
     if can_decide:
         rows = frappe.get_all(PROD, filters={"status": "Pending"}, fields=["name", "work_date", "employee", "employee_name", "operation", "item",
-                              "good_qty", "defective_qty", "recorded_by", "note"], order_by="work_date asc, creation asc", limit_page_length=200)
-        waiting = [dict(r) for r in rows if not same_user(r.recorded_by, user) and not any(same_user(u, user) for u in _emp_users(r.employee))]
+                              "good_qty", "defective_qty", "recorded_by", "note"], order_by="work_date asc, creation asc", limit_page_length=201)
+        more = len(rows) > 200
+        rows = rows[:200]
+        theirs = logins({r.employee for r in rows})
+        waiting = [dict(r) for r in rows if cstr(r.recorded_by).strip().casefold() != me and me not in theirs.get(r.employee, set())]
     return {"can_record": can_record, "can_decide": can_decide, "month": mon, "workers": workers, "stages": stages, "waiting": waiting,
-            "today": str(clock.today())}
+            "more_waiting": more, "today": today, "oldest_day": L.oldest_day(today)}
 
 
 def production_permission(doc=None, ptype=None, user=None):
