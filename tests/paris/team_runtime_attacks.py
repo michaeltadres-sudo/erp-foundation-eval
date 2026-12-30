@@ -275,7 +275,7 @@ def _body(OWNER, OW, T, TC):
     # D-072: step 3 adds ST3 (weekly, run when he asks), RI1 and RI5 to the built checks; the set grows, nothing else changes
     check("a_round_runs_every_built_check", lambda: ({x["check_id"] for x in r1["results"]} == {"EX1", "EX2", "ST1", "ST4", "RI3", "RI4", "ST3", "RI1", "RI5",
                                                                                                 "FI1", "FI3", "FI4", "FI6", "PU4", "SA1", "SA2",
-                                                                                                "ST5", "ST6", "FI2", "CU1", "PU2", "PU3", "FI9", "HR1"},
+                                                                                                "ST5", "ST6", "FI2", "CU1", "PU2", "PU3", "FI9", "HR1", "PU1", "ST2"},
                                                      str(r1)[:300]))
     # step 7 (D-072: the round's set above grows by PU2, PU3, FI9, HR1)
     check("a_price_rise_makes_one_card_with_its_alert", lambda: (len([c for c in mine("PU2") if frappe.db.get_value("PARIS Team Card", c.name, "evidence")
@@ -291,6 +291,10 @@ def _body(OWNER, OW, T, TC):
     got9 = frappe.get_all("PARIS Team Card", filters={"check_id": "FI9", "company": COMPANY, "state": ["!=", "closed"]}, fields=["name", "headline"])
     check("each_unclosed_month_due_makes_one_card", lambda: (len(got9) == len(want9) and all(any(m in g.headline for g in got9) for m in want9),
                                                              f"{want9} {got9}"))
+    # step 8: both read their screen's own calculator; with the lab's data they must run, cards or not
+    for c8 in ("PU1", "ST2"):
+        check(f"{c8.lower()}_runs", lambda c8=c8: (next(x for x in r1["results"] if x["check_id"] == c8)["outcome"] != "failed",
+                                                   str(next(x for x in r1["results"] if x["check_id"] == c8))))
     check("the_attendance_check_runs", lambda: (next(x for x in r1["results"] if x["check_id"] == "HR1")["outcome"] != "failed", ""))
     check("a_short_closing_makes_one_high_card", lambda: (len(mine("FI1")) == 1 and mine("FI1")[0].severity == "High", str(mine("FI1"))))
     check("an_issued_cheque_due_makes_a_high_card", lambda: (len(mine("FI3")) == 1 and mine("FI3")[0].severity == "High", str(mine("FI3"))))

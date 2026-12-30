@@ -25,8 +25,9 @@ def _fn(src, name):
 def test_the_managers():
     t = L()
     by = {m["id"]: m["checks"] for m in t.MANAGERS}
-    assert by["purchasing"] == ("PU2", "PU3", "PU4") and by["accounts"] == ("FI1", "FI2", "FI3", "FI4", "FI6", "FI9") and by["staff"] == ("HR1",)
-    assert "staff" not in t.LEARNING_MANAGERS and t.WEEKLY == {"ST3", "HR1"}                # review 7: pinned whole
+    # D-072: step 8 puts PU1 first in purchasing and adds ST2 (weekly); step 7's own checks stay
+    assert by["purchasing"][1:] == ("PU2", "PU3", "PU4") and by["accounts"] == ("FI1", "FI2", "FI3", "FI4", "FI6", "FI9") and by["staff"] == ("HR1",)
+    assert "staff" not in t.LEARNING_MANAGERS and t.WEEKLY - {"ST2"} == {"ST3", "HR1"}      # review 7: pinned whole (test_team_step8 pins the set with ST2)
     for c in ("PU2", "PU3", "FI9", "HR1"):
         assert f'"{c}": {c.lower()}' in CH and f'"{c}":' in CH.split("NEEDS =")[1]
 
