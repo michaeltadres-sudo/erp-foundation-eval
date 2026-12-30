@@ -25,8 +25,8 @@ def _fn(src, name):
 def test_the_managers():
     t = L()
     by = {m["id"]: m["checks"] for m in t.MANAGERS}
-    assert by["purchasing"] == ("PU2", "PU3", "PU4") and by["accounts"][-1] == "FI9" and by["staff"] == ("HR1",)
-    assert "staff" not in t.LEARNING_MANAGERS and "HR1" in t.WEEKLY and "FI9" not in t.WEEKLY
+    assert by["purchasing"] == ("PU2", "PU3", "PU4") and by["accounts"] == ("FI1", "FI2", "FI3", "FI4", "FI6", "FI9") and by["staff"] == ("HR1",)
+    assert "staff" not in t.LEARNING_MANAGERS and t.WEEKLY == {"ST3", "HR1"}                # review 7: pinned whole
     for c in ("PU2", "PU3", "FI9", "HR1"):
         assert f'"{c}": {c.lower()}' in CH and f'"{c}":' in CH.split("NEEDS =")[1]
 
@@ -40,10 +40,40 @@ def test_attendance_rule():
 
 
 def test_month_close_rule():
+    # review 7 #1: every month due since the switch-on, not only last month, so an older open month keeps its card (and on the 1st to 4th
+    # the month before last stays due): a month the owner never closed never drops off as "solved"
     t = L()
-    assert t.month_to_close(datetime.date(2026, 12, 4)) is None
-    assert t.month_to_close(datetime.date(2026, 12, 5)) == "2026-11"
-    assert t.month_to_close(datetime.date(2027, 1, 30)) == "2026-12"
+    d = datetime.date
+    assert t.months_to_close(d(2026, 12, 4), d(2026, 11, 20)) == ["2026-10"]
+    assert t.months_to_close(d(2026, 12, 5), d(2026, 11, 20)) == ["2026-10", "2026-11"]
+    assert t.months_to_close(d(2026, 12, 5), d(2026, 12, 2)) == ["2026-11"]
+    assert t.months_to_close(d(2026, 12, 4), d(2026, 12, 2)) == []
+    assert t.months_to_close(d(2027, 1, 30), d(2026, 12, 10)) == ["2026-11", "2026-12"]
+    assert len(t.months_to_close(d(2027, 6, 30), None)) == 12 and t.months_to_close(d(2027, 6, 30), None)[-1] == "2027-05"
+    assert t.months_to_close(d(2027, 6, 30), d(2020, 1, 1))[0] == "2026-06"          # at most 12 months back
+    assert not hasattr(t, "month_to_close")
+
+
+def test_review_7_nothing_closes_as_solved_by_the_calendar():
+    hr1 = _fn(CH, "hr1")
+    assert "_done([], complete=False)" in hr1                                 # #2: the month's first days close nothing
+    assert '"ended"' in hr1 and "L.card_key(" in hr1 and "L.prev_month(" in hr1  # #2: last month's card closes as ended, not solved
+    PY = (APP / "team.py").read_text(encoding="utf-8")
+    cg = _fn(PY, "_close_gone")
+    assert 'res.get("ended")' in cg and "خلص الشهر" in cg
+    fi9 = _fn(CH, "fi9")
+    assert "L.months_to_close(" in fi9 and 'ctx.get("started_on")' in fi9
+    t = L()
+    assert t.prev_month("2027-01") == "2026-12" and t.prev_month("2026-12") == "2026-11"
+
+
+def test_review_7_the_smaller_ones():
+    pu2 = _fn(CH, "pu2")
+    assert '"charges"' in pu2 and "difference_percent" in pu2 and "r.basis" in pu2 and "is None" in pu2      # #3: no empty item, no 0 %
+    pu3 = _fn(CH, "pu3")
+    assert 'r.name, "", "Medium"' in pu3                                    # #5: one alert, one card
+    hr1 = _fn(CH, "hr1")
+    assert '"relieving_date"' in hr1 and 'ctx["companies"]' in hr1.split("for b, rate")[1]                  # #4: who left this month; warehouse company
 
 
 def test_each_from_its_screens_source():
@@ -54,7 +84,7 @@ def test_each_from_its_screens_source():
     for f in (pu2, pu3):
         assert 'ctx["companies"]' in f and "limit_page_length=500" in f and "complete=len(rows) < 500" in f    # a cut list is incomplete
     fi9 = _fn(CH, "fi9")
-    assert "MC.is_locked(" in fi9 and "L.month_to_close(" in fi9 and '"S"' in fi9
+    assert "MC.is_locked(" in fi9 and '"S"' in fi9
     hr1 = _fn(CH, "hr1")
     assert "AT.branch_month_rates(" in hr1 and "L.attendance_window(" in hr1 and "L.attendance_severity(" in hr1
     assert '"Active"' in hr1 and "paris_branch" in hr1 and 'ctx["companies"]' in hr1

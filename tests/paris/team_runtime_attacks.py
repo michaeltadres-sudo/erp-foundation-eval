@@ -284,10 +284,13 @@ def _body(OWNER, OW, T, TC):
         "PARIS Team Card", c.name, "evidence") or "")]) == 1, str(mine("PU3"))))
     from paris_erp import month_close as MCL
     from paris_erp import team_logic as TL
-    m9 = TL.month_to_close(frappe.utils.getdate())
-    want9 = bool(m9) and not MCL.is_locked(COMPANY, frappe.utils.getdate(f"{m9}-01"))
+    # review 7 #1: one card per month due since the switch-on that the company has not closed
+    started9 = frappe.db.get_single_value("PARIS Settings", "team_started_on")
+    want9 = sorted(m for m in TL.months_to_close(frappe.utils.getdate(), frappe.utils.getdate(started9) if started9 else None)
+                   if not MCL.is_locked(COMPANY, frappe.utils.getdate(f"{m}-01")))
     got9 = frappe.get_all("PARIS Team Card", filters={"check_id": "FI9", "company": COMPANY, "state": ["!=", "closed"]}, fields=["name", "headline"])
-    check("an_unclosed_last_month_makes_one_card_from_the_5th", lambda: ((len(got9) == 1 and m9 in got9[0].headline) if want9 else not got9, f"{m9} {want9} {got9}"))
+    check("each_unclosed_month_due_makes_one_card", lambda: (len(got9) == len(want9) and all(any(m in g.headline for g in got9) for m in want9),
+                                                             f"{want9} {got9}"))
     check("the_attendance_check_runs", lambda: (next(x for x in r1["results"] if x["check_id"] == "HR1")["outcome"] != "failed", ""))
     check("a_short_closing_makes_one_high_card", lambda: (len(mine("FI1")) == 1 and mine("FI1")[0].severity == "High", str(mine("FI1"))))
     check("an_issued_cheque_due_makes_a_high_card", lambda: (len(mine("FI3")) == 1 and mine("FI3")[0].severity == "High", str(mine("FI3"))))
@@ -378,9 +381,11 @@ def _body(OWNER, OW, T, TC):
     # put right: the standing cards close as solved; the stocktake card waits for the decision AND his look
     frappe.db.set_value("POS Opening Entry", sh, "status", "Closed", update_modified=False)
     frappe.db.set_value("PARIS Sync Issue", si.name, "status", "Resolved", update_modified=False)
+    for n in sa_names:                                       # review 7 #6: an alert put right closes its card
+        frappe.db.set_value("PARIS Supplier Alert", n, "status", "Resolved", update_modified=False)
     as_user(OWNER, lambda: T.run_round("now", force=True))
     frappe.db.commit()
-    for cid in ("EX2", "ST4", "RI4"):
+    for cid in ("EX2", "ST4", "RI4", "PU2", "PU3"):
         check(f"{cid.lower()}_closes_when_put_right", lambda cid=cid: (mine(cid)[0].state == "closed" and "اتحل" in (mine(cid)[0].close_reason or ""), str(mine(cid))))
     check("the_stocktake_card_waits_while_not_decided", lambda: (mine("ST1")[0].state != "closed", str(mine("ST1"))))
     frappe.db.set_value("PARIS Stocktake", stk.name, "decided_on", frappe.utils.now(), update_modified=False)
