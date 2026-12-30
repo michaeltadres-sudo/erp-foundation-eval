@@ -42,10 +42,11 @@ def test_l5_ranking():
 def test_l6_urgent_rule_as_a_full_table():
     t = L()
     # {ST1, Critical, High, Medium} x {quiet, day} x {cap free, cap used}; quiet hours are 00:00 to before 08:00
+    # review 10 #9: what waits at night waits for the morning message ("morning"); after the fifth, ONE merged message, then the morning
     want = {
-        ("ST1", "quiet", "free"): "hold", ("ST1", "quiet", "used"): "hold", ("ST1", "day", "free"): "send", ("ST1", "day", "used"): "send",
+        ("ST1", "quiet", "free"): "morning", ("ST1", "quiet", "used"): "morning", ("ST1", "day", "free"): "send", ("ST1", "day", "used"): "send",
         ("Critical", "quiet", "free"): "send", ("Critical", "quiet", "used"): "merge", ("Critical", "day", "free"): "send", ("Critical", "day", "used"): "merge",
-        ("High", "quiet", "free"): "hold", ("High", "quiet", "used"): "hold", ("High", "day", "free"): "send", ("High", "day", "used"): "merge",
+        ("High", "quiet", "free"): "morning", ("High", "quiet", "used"): "morning", ("High", "day", "free"): "send", ("High", "day", "used"): "merge",
         ("Medium", "quiet", "free"): "morning", ("Medium", "quiet", "used"): "morning", ("Medium", "day", "free"): "morning", ("Medium", "day", "used"): "morning",
     }
     for (kind, when, cap), result in want.items():
@@ -54,6 +55,9 @@ def test_l6_urgent_rule_as_a_full_table():
         sent = 0 if cap == "free" else 5
         assert t.urgent_decision(card, hm, sent) == result, (kind, when, cap)
     assert t.is_quiet("23:59") is False and t.is_quiet("00:00") is True and t.is_quiet("07:59") is True and t.is_quiet("08:00") is False
+    assert t.is_quiet("7:59") is True and t.is_quiet("8:00") is False                               # review 10 #10: read as a time
+    assert t.urgent_decision({"check_id": "FI1", "severity": "High"}, "14:00", 6, merged_sent=True) == "morning"     # the merged one went
+    assert t.urgent_decision({"check_id": "ST1", "severity": "Medium"}, "14:00", 9, merged_sent=True) == "send"     # ST1 outside the cap
     assert t.urgent_decision({"check_id": "FI1", "severity": "High"}, "14:00", 4) == "send"          # the fifth still goes alone
     assert t.URGENT_CAP == 5
 
@@ -80,17 +84,39 @@ def test_l7_message_sizes_counts_and_what_was_not_checked():
         assert len(m["text"]) < t.MESSAGE_MAX == 1000
     long = t.morning_message("PARIS\n" + "\n".join("سطر طويل " * 12 for _ in range(7)), [dict(_c(i, "High", "stock"), headline="ح" * 200) for i in range(3)], [])
     assert len(long["text"]) < 1000 and long["shown"] + long["rest"] == 3           # cards dropped from the end, the count corrected
-    assert all(not ln.endswith("…") for ln in long["text"].split("\n"))             # never a cut line
+    # review 10 #7: a headline longer than a line is never cut: that card stays on the screen and is counted
+    lng = t.morning_message("PARIS", [dict(_c(1, "High"), headline="ح" * 250), _c(2, "High", "sales")], [])
+    assert "ح" * 201 not in lng["text"] and "ح" * 200 not in lng["text"] and lng["shown"] == 1 and lng["rest"] == 1
+    # review 10 #8: F20 alone too long: its last lines leave (said so), the team part stays
+    big = t.morning_message("PARIS\n" + "\n".join(f"سطر رقم {i} " + "ك" * 80 for i in range(15)), [_c(1, "High")], [])
+    assert not big["fallback"] and len(big["text"]) < 1000 and "محتاجينك في 1:" in big["text"] and "الملخص كامل على الشاشة" in big["text"]
+    assert "لا توجد أرقام متاحة" not in t.morning_message("PARIS\nلا توجد أرقام متاحة من البنود المختارة.", [], [])["text"]      # #12
 
 
 def test_l8_forbidden_content_falls_back_to_the_notice():
     t = L()
-    for bad in ("اتصل على 01012345678", "اتصل على ٠١٠١٢٣٤٥٦٧٨", "ابعت لـ a.b@example.com"):
+    for bad in ("اتصل على 01012345678", "اتصل على ٠١٠١٢٣٤٥٦٧٨", "ابعت لـ a.b@example.com", "010-1234-5678", "010 1234 5678", "٠١٠ ١٢٣٤ ٥٦٧٨",
+                "+20 10 1234 5678", "۰۱۰۱۲۳۴۵۶۷۸"):                                                     # review 10 #5
         m = t.morning_message("PARIS", [dict(_c(1, "High"), headline=bad)], [])
         assert m["fallback"] and m["text"] == t.NOTICE_TEXT and bad not in m["text"]
     m = t.morning_message("PARIS", [_c(1, "High")], [], names=["مشكلة رقم"])        # a known person's name
     assert m["fallback"]
     assert t.has_forbidden("41,300 جنيه") is False and t.has_forbidden("1,234,567") is False      # amounts are written with commas
+    assert t.has_forbidden("وردية مفتوحة من يوم 2026-12-28 في فرع أ، 3 قطع") is False               # a date is no phone
+    assert t.has_forbidden("فرع عليوة", names=["علي"]) is False and t.has_forbidden("الزبون علي اتصل", names=["علي"])     # #6: whole words
+    assert t.has_forbidden("010 1234 5678") == "phone" and t.has_forbidden("a@b.co") == "email" and t.has_forbidden("x علي", names=["علي"]) == "name"
+    # review 10 #4: a cost card's own words never go in the message (level a): a fixed line in their place
+    m = t.morning_message("PARIS", [dict(_c(1, "High", "purchasing", "PU2"), headline="سعر الشراء عند س زاد 12% في ص")], [])
+    assert "12%" not in m["text"] and t.COST_LINE in m["text"] and {"PU2", "FI7", "PU5"} <= t.COST_CHECKS
+
+
+def test_review_10_the_preview():
+    mp = _fn(PY, "morning_preview")
+    assert "frappe.ValidationError" in mp and "clear_messages" in mp                 # #1: damaged F20 settings: «could not check», no crash
+    assert mp.index("names = ") < mp.index("MS.build(")                            # #2: the names are read before F20 is built
+    assert "L.NOTICE_TEXT" in mp                                                   # #2: F20's name refusal gives the notice text (the design's fallback)
+    assert '"Supplier"' in mp and "supplier_name" in mp                            # #3: supplier names too
+    assert 'ov["last_round"]' in mp and "today" in mp                              # #11: «كله تمام» only after today's round
 
 
 def test_the_preview_is_the_owners_reads_and_sends_nothing():
