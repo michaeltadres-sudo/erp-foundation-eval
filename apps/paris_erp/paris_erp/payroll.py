@@ -229,8 +229,9 @@ def record_production(employee: str, operation: str, work_date: str, good_qty=No
         _refuse("NOT_PIECE", _("This worker is not paid by the piece that month (the owner sets it on his pay)."), frappe.ValidationError)
     # review 1 #5: one worker, day, stage and model is recorded once; two supervisors at once wait on the worker's row
     frappe.db.sql("select `name` from `tabEmployee` where `name` = %s for update", (employee,))
-    if frappe.get_all(PROD, filters={"employee": employee, "work_date": day, "operation": operation, "item": item or ["is", "not set"],
-                                     "status": ["in", ["Pending", "Approved"]]}, limit=1):
+    # review 2 #1: a locking read, so the second supervisor sees the first one's row once the lock is his (a plain read keeps the old snapshot)
+    if frappe.db.sql(f"""select `name` from `tab{PROD}` where `employee` = %s and `work_date` = %s and `operation` = %s and ifnull(`item`, '') = %s
+                         and `status` in ('Pending', 'Approved') limit 1 for update""", (employee, day, operation, item or "")):
         _refuse("DUPLICATE", _("This day is already recorded for this worker at this stage: decide that one, or reject it first."), frappe.ValidationError)
     doc = frappe.get_doc({"doctype": PROD, "work_date": day, "employee": employee, "operation": operation, "item": item or None,
                           "good_qty": flt(good_qty), "defective_qty": flt(defective_qty), "status": "Pending", "note": cstr(note).strip()[:500] or None,
@@ -262,6 +263,10 @@ def decide_production(name: str, approve, note: str | None = None):
         _refuse("PAY_LOCKED", _("This one is already decided."), frappe.ValidationError)
     if same_user(r.recorded_by, user) or any(same_user(u, user) for u in _emp_users(r.employee)):
         _refuse("SELF", _("Who recorded the pieces, or the worker himself, does not decide them."))
+    from paris_erp import clock
+
+    if ok and str(r.work_date) < L.oldest_day(clock.today()):        # review 2 #2: an old sheet is not rewritten by a late approval
+        _refuse("TOO_OLD", _("This day is before last month: that sheet is already done. Reject it."), frappe.ValidationError)
     if ok and _pay_mode(r.employee, str(r.work_date)[:7]) != "Piece":     # review 1 #2: never pieces on top of a salary
         _refuse("NOT_PIECE", _("This worker is no longer paid by the piece that month: reject this day, or the owner changes his pay first."), frappe.ValidationError)
     if not ok:

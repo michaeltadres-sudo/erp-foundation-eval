@@ -92,7 +92,7 @@ frappe.pages["paris-payroll"].on_page_load = function (wrapper) {
 			if (x.left) n.push("ساب الشغل قبل الشهر ده، فمالوش مرتب فيه");
 			if (x.leaves_this_month) n.push("ساب الشغل في الشهر ده: المرتب كامل في الكشف، القرار عندك");
 			if (!x.employee) n.push("بياع مالوش ملف موظف");
-			if (x.piece_no_rate && x.piece_no_rate.length) n.push("مراحل مالهاش سعر قطعة لسه، فأجرها صفر: " + x.piece_no_rate.join("، "));
+			if (!x.piece_mode_mismatch && x.piece_no_rate && x.piece_no_rate.length) n.push("مراحل مالهاش سعر قطعة لسه، فأجرها صفر: " + x.piece_no_rate.join("، "));
 			if (x.piece_mode_mismatch) n.push("له أيام قطع متوافق عليها، بس مرتبه الشهر ده شهري، فالقطع مش محسوبة: القرار عندك");
 			if (x.pieces_made || x.pieces_defective) n.push(`عمل ${x.pieces_made || 0} قطعة، منهم ${x.pieces_defective || 0} بايظة`);
 			return n.map((t) => `<div class="small" style="color:var(--orange-600)">${esc(t)}</div>`).join("");
