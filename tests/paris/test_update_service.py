@@ -56,3 +56,14 @@ def test_review1_going_back_works_without_the_internet():
     assert t.index("PARIS_GOING_BACK") < t.index('[ "$code" = 200 ] || { say "STOP: the https page')
     svc = (SVC / "service.py").read_text(encoding="utf-8")
     assert "PARIS_GOING_BACK" in svc and "service.py.next" in svc
+
+
+def test_review2_going_back_copies_every_app_first_and_the_wheel_is_pinned():
+    """review 2 #10: app_runtime.sh copies an app's code and stops when APP_COPY_ONLY=1 (every app's code in, then the migrations);
+    #2 #3: the build package is one exact wheel checked by its sha256; #6: an installed version without both flags is refused."""
+    a = (ROOT / "scripts/app_runtime.sh").read_text(encoding="utf-8")
+    i = a.index('if [ "${APP_COPY_ONLY:-}" = 1 ]')
+    assert i < a.index("bench --site $SITE list-apps") and "exit 0" in a[i:i + 200]
+    svc = (SVC / "service.py").read_text(encoding="utf-8")
+    assert "flit_core-3.12.0-py3-none-any.whl" in svc and "hashlib.sha256(" in svc and "--no-index" in svc
+    assert "REBUILD_REFUSED" in svc and "APP_COPY_ONLY" in svc
