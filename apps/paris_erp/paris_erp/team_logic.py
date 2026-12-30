@@ -13,7 +13,7 @@ MANAGERS = (
     {"id": "executive", "name_ar": "المدير التنفيذي", "checks": ("EX1", "EX2")},
     {"id": "sales", "name_ar": "مدير المبيعات", "checks": ("SA1", "SA2")},
     {"id": "stock", "name_ar": "مدير المخزن", "checks": ("ST1", "ST2", "ST3", "ST4", "ST5", "ST6")},
-    {"id": "accounts", "name_ar": "مدير الحسابات", "checks": ("FI1", "FI2", "FI3", "FI4", "FI6", "FI9")},
+    {"id": "accounts", "name_ar": "مدير الحسابات", "checks": ("FI1", "FI2", "FI3", "FI4", "FI6", "FI7", "FI9")},
     {"id": "purchasing", "name_ar": "مدير المشتريات", "checks": ("PU1", "PU2", "PU3", "PU4")},
     {"id": "production", "name_ar": "مدير الإنتاج", "checks": (), "waiting": "مستني نسخة المصنع"},
     {"id": "staff", "name_ar": "مدير الموظفين", "checks": ("HR1",)},
@@ -29,7 +29,7 @@ NO_DISMISS = {"ST1", "RI5"}
 CLOSES_ONLY_BY_ITSELF = {"ST1"}
 
 # checks that run once a week (Saturday's round), or whenever he presses «راجع دلوقتي»
-WEEKLY = {"ST2", "ST3", "HR1"}
+WEEKLY = {"ST2", "ST3", "HR1", "FI7"}
 SATURDAY = 5          # Python's weekday(): Monday is 0
 # an F15 rule whose problem has its own check: once that check is built, RI1 leaves the rule to it (one problem, one card)
 COVERED_BY = {"cash_diff_repeat": "FI1"}          # high_discount stays RI1's (one invoice); only a branch day SA2 raised is left out

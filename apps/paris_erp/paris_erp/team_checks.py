@@ -15,7 +15,7 @@ ROUTES = {"transfer": "/app/stock-entry", "damaged": "/app/paris-damaged", "hand
           "daily": "/app/paris-daily-report", "closing": "/app/pos-closing-entry", "cheques": "/app/paris-cheque", "overdue": "/app/query-report/PARIS Overdue Receivables", "obligations": "/paris-obligations",
           "purchase": "/app/purchase-order", "anomaly": "/app/paris-anomaly", "transfers": "/app/paris-transfer-suggestion", "backup": "/app/paris-backup-run", "approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
           "stock": "/app/query-report/Stock Balance", "returns": "/app/paris-daily-report", "sync": "/app/paris-sync-issue",
-          "supplier_alert": "/app/paris-supplier-alert", "attendance": "/paris-attendance", "month_close": "/paris-month-close"}
+          "supplier_alert": "/app/paris-supplier-alert", "attendance": "/paris-attendance", "month_close": "/paris-month-close", "margin": "/ask"}
 
 
 def _card(check_id, kind, company, branch, subject, period, severity, headline, steps, route, evidence=None, amount=None, quantity=None,
@@ -570,6 +570,21 @@ def pu3(ctx):
     return _done(cards, complete=len(rows) < 500)
 
 
+def fi7(ctx):
+    """FI7 (weekly): last week's items whose margin is a loss or under the owner's minimum (the margin screen's own report, chain-wide), one
+    one-off card per week with the count only; the figures stay on his margin screen (cost, the owner's alone)."""
+    from paris_erp import margin as MG
+
+    rep = MG.build(None, "last_week", getdate(ctx["today"]), "item")
+    n = len(rep["flagged"])
+    cards = []
+    if n:
+        week = rep["current"][0]
+        cards.append(_card("FI7", "O", None, None, week, "", "Medium", f"{n} صنف هامش ربحهم خسارة أو تحت الحد الأسبوع اللي فات (من {week})",
+                           ["اسأل باريس عن هامش الربح للأسبوع اللي فات وشوف الأصناف دي", "راجع سعر البيع أو تكلفة الشراء"], "margin", quantity=n))
+    return _done(cards, complete="UNCOSTED_SALES" not in rep["notes"], notes=rep["notes"])
+
+
 def fi9(ctx):
     """FI9: from the 5th, last month still not closed (the month close's own lock: our Accounting Period), one card per company."""
     from paris_erp import month_close as MC
@@ -617,12 +632,12 @@ def hr1(ctx):
 
 CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST3": st3, "ST4": st4, "RI1": ri1, "RI3": ri3, "RI4": ri4, "RI5": ri5,
           "FI1": fi1, "FI3": fi3, "FI4": fi4, "FI6": fi6, "PU4": pu4, "SA1": sa1, "SA2": sa2,
-          "ST5": st5, "ST6": st6, "FI2": fi2, "CU1": cu1, "PU2": pu2, "PU3": pu3, "FI9": fi9, "HR1": hr1, "PU1": pu1, "ST2": st2}
+          "ST5": st5, "ST6": st6, "FI2": fi2, "CU1": cu1, "PU2": pu2, "PU3": pu3, "FI9": fi9, "HR1": hr1, "PU1": pu1, "ST2": st2, "FI7": fi7}
 NEEDS = {"EX1": "paris_erp.approvals", "ST1": "PARIS Stocktake", "RI4": "PARIS Sync Issue", "ST4": "paris_erp.month_close",
          "ST3": "PARIS Transfer Suggestion", "RI1": "PARIS Anomaly", "RI5": "PARIS Backup Run",
          "FI1": "paris_erp.daily_report", "ST6": "PARIS Damaged Lot", "FI2": "PARIS Cash Handover", "CU1": "PARIS Deposit", "SA1": "paris_erp.daily_report", "SA2": "paris_erp.daily_report", "FI3": "PARIS Cheque", "FI4": "paris_erp.overdue", "FI6": "PARIS Obligation", "PU4": "paris_erp.auto_po",
          "PU2": "PARIS Supplier Alert", "PU3": "PARIS Supplier Alert", "FI9": "paris_erp.month_close", "HR1": "paris_erp.attendance",
-         "PU1": "paris_erp.auto_po", "ST2": "paris_erp.dead_stock"}
+         "PU1": "paris_erp.auto_po", "ST2": "paris_erp.dead_stock", "FI7": "paris_erp.margin"}
 
 
 def as_of_dt(ctx):
