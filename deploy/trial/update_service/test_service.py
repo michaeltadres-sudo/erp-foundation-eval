@@ -17,13 +17,13 @@ class Fake(S.Host):
         self.gh_head, self.status, self.silent, self.up, self.busy = NEW, "ahead", False, True, False
         self.runs = {w: [self.r(1)] for w in S.WORKFLOWS}
         self.row = {"request": "r1", "commit": NEW, "requested_at": S.now().isoformat()}
-        self.dpkg, self.jobs, self.timers = False, True, "start"
+        self.dpkg, self.jobs, self.timers, self.scripts, self.nopause = False, True, "start", b"PARIS_GOING_BACK APP_COPY_ONLY", False
         self.boot, self.goback, self.dump_ok, self.notes = "good", True, True, "hello"
 
     def r(self, n, conclusion="success", status="completed", sha=NEW, repo=S.REPO):
         return dict(run_number=n, conclusion=conclusion, status=status, head_sha=sha, head_repository={"full_name": repo})
 
-    def git(self, *a): return b""
+    def git(self, *a): return self.scripts if a[0] == "show" else b""
     def open(self): self.steps.append("open"); self.flag.touch()
     def close(self): self.steps.append("close"); self.flag.unlink(missing_ok=True)
 
@@ -61,12 +61,16 @@ class Fake(S.Host):
 
     def apt_timers(self, what): self.timers = what
     def packages_busy(self): return self.dpkg
-    def pause(self, on): self.jobs = not on
+    def quiet_apt(self, wait): self.timers = "stop"; return not self.dpkg
+    def pause(self, on):
+        if self.nopause and not on: raise RuntimeError("docker")
+        self.jobs = not on
     def prepare(self):
         assert self.is_open()
         if self.boot == "nonet": raise S.Stop("GITHUB_NO_ANSWER", "x")
 
-    def start(self, log):
+    def start(self, log, back=False):
+        assert back, "a start after a cut must not hang on the internet"
         self.steps.append("start")
         if self.boot == "nostart": raise RuntimeError("no start")
         self.flag.touch()
@@ -166,6 +170,16 @@ class T(unittest.TestCase):
     def test_server_updates_first(self):
         self.h.dpkg = True; self.s.tick(); self.assertEqual(self.h.steps, []); self.h.dpkg = False; self.s.tick(); self.assertEqual(self.last(), ("done", "OK"))
 
+    def test_jobs_come_back_later(self):
+        real = self.h.bootstrap
+        def b(*a): self.h.nopause = True; return real(*a)
+        self.h.bootstrap = b; self.s.tick(); self.assertEqual(self.last(), ("done", "OK")); self.assertFalse(self.h.jobs); self.s.tick(); self.assertFalse(self.h.jobs)
+        self.h.nopause = False; self.s.tick(); self.assertTrue(self.h.jobs); self.assertFalse((self.h.root / "unpause").exists())
+
+    def test_installed_version_without_the_way_back(self): self.h.scripts = b"PARIS_GOING_BACK"; self.refused("REBUILD_REFUSED"); self.assertEqual(self.h.steps, [])
+    def test_updates_start_between(self):
+        n = iter([False]); self.h.packages_busy = lambda: next(n, True); self.h.quiet_apt = lambda w: False; self.refused("BUSY"); self.assertEqual(self.h.steps, [])
+
     def test_the_new_service_waits(self):
         lib = pathlib.Path(self.h.root) / "lib.py"; nxt = lib.with_name("service.py.next"); real, S.LIB = S.LIB, lib; self.addCleanup(setattr, S, "LIB", real)
         boot = self.h.bootstrap
@@ -221,6 +235,26 @@ class T(unittest.TestCase):
         try: self.h.run(["sh", "-c", f": > {self.h.root}/f"], 5)
         finally: os.umask(old)
         self.assertEqual((self.h.root / "f").stat().st_mode & 0o777, 0o644)
+
+
+class Small(unittest.TestCase):
+    def test_paused(self):
+        c = {"frontend/site_config.json": {"text": '{"a": 1, "pause_scheduler": 0}', "uid": 1000, "gid": 1000, "mode": 0o644}, "common_site_config.json": {"text": "{}", "uid": 1, "gid": 1, "mode": 1}}
+        keep = json.dumps(c); on, off = S.Host.paused(None, c, True), S.Host.paused(None, c, False)
+        self.assertEqual(json.loads(on["frontend/site_config.json"]["text"]), {"a": 1, "pause_scheduler": 1}); self.assertEqual(json.loads(off["frontend/site_config.json"]["text"]), {"a": 1})
+        self.assertEqual(on["common_site_config.json"], c["common_site_config.json"]); self.assertEqual(json.dumps(c), keep)
+
+    def test_wheel_checksum(self):
+        import io, urllib.request
+        with tempfile.TemporaryDirectory() as d:
+            h = S.Host(d + "/s", d, d + "/open"); real, got = S.urllib.request.urlopen, []
+            def fake(url, timeout): got.append(url); return io.BytesIO(b"other")
+            S.urllib.request.urlopen = fake; self.addCleanup(setattr, S.urllib.request, "urlopen", real)
+            with self.assertRaises(RuntimeError): h.wheel()
+            self.assertEqual(list((h.root / "wheels").iterdir()), []); self.assertEqual(len(got), 1)
+
+    def test_clean_addresses(self):
+        self.assertEqual(S.clean("[trial 07:35:54] STOP at 2603:c020:4:9100::1 and fe80::1"), "[trial 07:35:54] STOP at (server) and (server)")
 
 
 class Dump(unittest.TestCase):

@@ -12,9 +12,11 @@ State (root only, /var/lib/paris-update):
   last.json        the last result, and whether the program knows it
   stuck            going back failed: the site is kept closed and nothing else is tried; it clears by itself after a good bootstrap by hand
   failed           commits that failed and were taken back; the same one twice is not offered again (once can be a network fault)
+  unpause          the scheduled jobs could not be switched on again: tried every minute until it works
+  wheels/          the one build package the apps' set-up needs, exact version and checksum
   dumps/ logs/     the last 3 of each; dumps also hold the site's two config files (with its database password), so the folder is root only
 """
-import contextlib, datetime, fcntl, gzip, io, json, os, pathlib, re, shutil, signal, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request
+import contextlib, datetime, fcntl, gzip, hashlib, io, ipaddress, json, os, pathlib, re, shutil, signal, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request
 
 REPO = "michaeltadres-sudo/erp-foundation-eval"
 API = f"https://api.github.com/repos/{REPO}"
@@ -29,6 +31,11 @@ SHA = re.compile(r"[0-9a-f]{40}")
 LIB = pathlib.Path("/usr/local/lib/paris-update/service.py")
 SITES = "/home/frappe/frappe-bench/sites"
 CONF = ("frontend/site_config.json", "common_site_config.json")
+# the apps' build-system (flit_core >=3.4,<4): one exact file of PyPI, by its checksum
+WHEEL = ("https://files.pythonhosted.org/packages/f2/65/b6ba90634c984a4fcc02c7e3afe523fef500c4980fec67cc27536ee50acf/flit_core-3.12.0-py3-none-any.whl",
+         "e7a0304069ea895172e3c7bb703292e992c5d1555dd1233ab7b5621b5b69e62c")
+# what the INSTALLED version must know, or going back to it could not work: file -> word in it
+NEEDS = {"deploy/trial/server_setup.sh": b"PARIS_GOING_BACK", "deploy/trial/trial_up.sh": b"PARIS_GOING_BACK", "scripts/app_runtime.sh": b"APP_COPY_ONLY"}
 APT_TIMERS = ["apt-daily.timer", "apt-daily-upgrade.timer"]
 WEB = "backend frontend websocket queue-short queue-long scheduler".split()
 
@@ -57,9 +64,17 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
 
 
+def ipv6(text):
+    try:
+        return ipaddress.ip_address(text).version == 6
+    except ValueError:
+        return False
+
+
 def clean(text):
     """ASCII, one line, long tokens hidden, 200 characters: `detail` is for us, the page never shows it."""
     text = re.sub(r"[A-Za-z0-9.-]*\.sslip\.io|\b\d{1,3}(\.\d{1,3}){3}\b", "(server)", str(text))
+    text = re.sub(r"[0-9a-fA-F:]*:[0-9a-fA-F:]*:[0-9a-fA-F:]*", lambda m: "(server)" if ipv6(m[0]) else m[0], text)
     text = re.sub(r"[A-Za-z0-9+/=_-]{41,}", "(redacted)", str(text).encode("ascii", "replace").decode())
     return " ".join(text.split())[:200]
 
@@ -150,6 +165,9 @@ class Host:
 
     # ---- the server's own automatic updates (they can restart Docker in the middle)
     def packages_busy(self):
+        p = subprocess.run(["systemctl", "is-active", *[t.replace(".timer", ".service") for t in APT_TIMERS]], capture_output=True, text=True, timeout=30)
+        if {"active", "activating", "reloading"} & set(p.stdout.split()):
+            return True                       # also while it only downloads and holds no lock
         try:
             with open("/var/lib/dpkg/lock-frontend", "a") as f:
                 fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -162,6 +180,16 @@ class Host:
     def apt_timers(self, what):
         """Stopped for the time of an update only; a reboot starts them again by itself."""
         self.run(["systemctl", what, *APT_TIMERS], 60)
+
+    def quiet_apt(self, wait):
+        """No automatic package update from here on; False when one is still running after the wait (stopping a timer stops no running service)."""
+        self.apt_timers("stop")
+        end = time.time() + wait
+        while self.packages_busy():
+            if time.time() >= end:
+                return False
+            time.sleep(5)
+        return True
 
     # ---- the site's config files; docker cp also works while the containers are stopped
     def conf_read(self):
@@ -186,6 +214,9 @@ class Host:
             where = f"{SITES}/{n}".rsplit("/", 1)[0]
             if subprocess.run(["docker", "cp", "-", f"frappe_docker-backend-1:{where}"], input=buf.getvalue(), capture_output=True, timeout=60).returncode != 0:
                 raise RuntimeError("the config file could not be written")
+        there = self.conf_read()
+        if any(there[n] != c for n, c in conf.items()):           # content, owner and mode as they were
+            raise RuntimeError("the config file is not as it was written")
 
     def paused(self, conf, on):
         """The same files with the scheduled jobs switched off (or as they were)."""
@@ -200,12 +231,40 @@ class Host:
     def pause(self, on):
         self.conf_write(self.paused(self.conf_read(), on))
 
-    def prepare(self):
-        """Going back must not need the internet: the one build package the apps' own set-up fetches goes into the containers now."""
+    def wheel(self):
+        """The build package on this server's disk, checked by its checksum each time; fetched when it is not there."""
+        d = self.root / "wheels"
+        d.mkdir(mode=0o700, exist_ok=True)
+        f = d / WHEEL[0].rsplit("/", 1)[1]
+        if not f.exists() or hashlib.sha256(f.read_bytes()).hexdigest() != WHEEL[1]:
+            with urllib.request.urlopen(WHEEL[0], timeout=60) as r:
+                data = r.read(2_000_000)
+            if hashlib.sha256(data).hexdigest() != WHEEL[1]:
+                raise RuntimeError("the build package has another checksum")
+            f.write_bytes(data)
+        return f
+
+    def build_package(self, tries=1):
+        """Into every container that lacks it, from the file on disk: neither an update nor going back needs PyPI for it."""
+        f = self.wheel()
         for svc in WEB:
-            c = 'cd /home/frappe/frappe-bench && { ./env/bin/python -c "import flit_core" 2>/dev/null || ./env/bin/pip install -q "flit_core>=3.4,<4"; }'
-            if self.run(self.compose + ["exec", "-T", svc, "bash", "-c", c], 300) != 0 and svc != "websocket":
-                raise Stop("GITHUB_NO_ANSWER", "the build package could not be fetched into " + svc)
+            box, py = f"frappe_docker-{svc}-1", "/home/frappe/frappe-bench/env/bin/python"
+            for n in range(tries):
+                if n:
+                    time.sleep(5)             # a container that is still starting
+                if self.run(["docker", "exec", box, py, "-c", "import flit_core"], 60) == 0:
+                    break
+                if self.run(["docker", "cp", str(f), f"{box}:/tmp/{f.name}"], 60) == 0 \
+                        and self.run(["docker", "exec", "-u", "root", box, "chmod", "644", f"/tmp/{f.name}"], 60) == 0 \
+                        and self.run(["docker", "exec", box, py, "-m", "pip", "install", "-q", "--no-index", "--no-deps", f"/tmp/{f.name}"], 120) == 0:
+                    break
+            else:
+                if svc != "websocket":        # as app_runtime.sh: that one only runs Node.js
+                    raise RuntimeError("the build package could not be put into " + svc)
+
+    def prepare(self):
+        """Going back must not need the internet: what it needs is fetched now, while nothing has changed."""
+        self.build_package()
 
     # ---- the program (untrusted answers)
     def program(self, name, arg=None):
@@ -364,11 +423,11 @@ class Host:
             must(False, "the configurator did not end")
         apps = ["paris_erp"] + [a for a in (re.sub(r"\s", "", x) for x in (self.app / "trial/EXTRA_APPS").read_text().splitlines() if not x.lstrip().startswith("#"))
                                 if re.fullmatch(r"[a-z0-9_]+", a) and a != "paris_erp" and (self.app / "apps" / a / "pyproject.toml").is_file()]
-        def code(a):
-            return self.as_ubuntu(f"bash scripts/app_runtime.sh apps/{a} {a}", log, 1800, back=True) == 0
-        # one app's migration needs the others' code: when containers were made new, the first round fails but puts all the code in
-        if not all([code(a) for a in apps]):
-            must(all([code(a) for a in apps]), "old code of the apps")
+        self.build_package(tries=12)
+        # first every app's old code into every container, then the migrations: none may run beside an app that is still the failed version
+        for how in ("APP_COPY_ONLY=1 ", ""):
+            for a in apps:
+                must(self.as_ubuntu(f"{how}bash scripts/app_runtime.sh apps/{a} {a}", log, 1800, back=True) == 0, f"old code of {a} {how}")
         self.conf_write(conf)
         # PARIS_GOING_BACK: apt and the https check may fail without stopping (no internet is a likely reason to be here)
         must(self.run(["bash", str(self.app / "deploy/trial/server_setup.sh")], 1800, log, {"TRIAL_HOSTNAME": self.hostname(), "PARIS_GOING_BACK": "1"}) == 0, "server set-up")
@@ -472,6 +531,9 @@ class Service:
             raise Stop("INSTALL_FAILED_RETURNED", "this version failed twice before")
         if not old or self.h.git("cat-file", "-e", old + "^{tree}") is None:
             raise Stop("HALF_UPDATED", "the installed commit is not known or not on disk")
+        for path, word in NEEDS.items():
+            if word not in (self.h.git("show", f"{old}:{path}") or b""):
+                raise Stop("REBUILD_REFUSED", f"the installed version is too old for the button: {path}")
         if self.head() != commit:
             raise Stop("NOT_HEAD")
         if not self.newer(old, commit):
@@ -500,8 +562,9 @@ class Service:
         cur = {"request": req, "commit": commit, "old": old, "log": log, "phase": "dump", "dump": None}
         self.write("current.json", cur)
         self.result(req, commit, "running", "OK")
-        self.h.apt_timers("stop")
         try:
+            if not self.h.quiet_apt(300):
+                raise Stop("BUSY", "the server's own package updates are running")
             self.h.prepare()
         except Exception as e:                        # nothing was changed or closed yet
             return self.done(cur, "refused", getattr(e, "code", "GITHUB_NO_ANSWER"), getattr(e, "detail", "") or f"{type(e).__name__} {e}")
@@ -531,13 +594,19 @@ class Service:
 
     def lib_next(self, take):
         """server_setup.sh leaves the new version's service.py beside this one during an update: taken after a good end, dropped otherwise."""
-        new = LIB.with_name("service.py.next")
+        new, tmp = LIB.with_name("service.py.next"), LIB.with_name("service.py.tmp")
         if not new.exists():
             return
         try:
             if take:
-                compile(new.read_text(), "service.py", "exec")    # a file that cannot even be read by Python is never taken
-                os.replace(new, LIB)
+                data = new.read_bytes()                   # read once: what is checked is what is put in place
+                compile(data, "service.py", "exec")       # a file that Python cannot even read is never taken
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fchmod(f.fileno(), 0o644)
+                    os.fsync(f.fileno())
+                os.replace(tmp, LIB)
         except (OSError, ValueError, SyntaxError):
             pass
         new.unlink(missing_ok=True)
@@ -547,7 +616,8 @@ class Service:
         if state != "stuck":
             try:
                 self.h.pause(False)
-            except Exception as e:                    # the site works; its scheduled jobs do not until someone looks
+            except Exception as e:                    # the site works; its scheduled jobs come back with a later run
+                (self.root / "unpause").touch()
                 detail = f"scheduled jobs still paused: {type(e).__name__} / {detail}"
         self.h.apt_timers("start")
         self.result(cur["request"], cur["commit"], state, code, detail)
@@ -584,11 +654,12 @@ class Service:
     def cut(self, cur):
         """A run was cut in the middle (power, reboot, time limit). While current.json or stuck exists paris-trial.service does not start the
         program after a reboot (ExecStartPre), so this does it."""
+        self.h.quiet_apt(1800)                        # after a reboot the server's own updates may start; after the wait go on anyway
         finished = cur["phase"] == "install" and self.h.installed() == cur["commit"] and not self.h.half()
         back = cur["phase"] == "back" and self.h.is_open() and not self.h.half()       # going back was complete (it opens the site last)
         if cur["phase"] == "dump" or finished or back:
             try:
-                self.h.start(cur["log"])
+                self.h.start(cur["log"], back=True)   # the https check may not hold it up: the internet can be what was cut
             except Exception as e:
                 return self.stuck(cur, f"{type(e).__name__} {e} / start after a cut in phase {cur['phase']}")
             if finished:
@@ -627,6 +698,10 @@ class Service:
             return self.cut(cur)
         if not self.h.is_open():
             return                                    # being built, or closed on purpose
+        if (self.root / "unpause").exists():
+            with contextlib.suppress(Exception):
+                self.h.pause(False)
+                (self.root / "unpause").unlink()
         self.tell()
         p = self.h.program("pending")
         if p is None:

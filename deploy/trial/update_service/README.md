@@ -2,7 +2,7 @@
 
 NOT installed on the trial copy. Installing it there needs مايكل's own yes at that time.
 ## Tests (29 Dec 2026)
-Logic, fakes only: `python3 -m unittest test_service` = 36 pass.
+Logic, fakes only: `python3 -m unittest test_service` = 42 pass.
 Real run in the server thread's own workspace (x86 container, full lab copy with fake data, from ba65007; scripts in real-run/). REAL: containers, database,
 dump, bootstrap.sh, trial_up.sh, go_back(). STUBS: GitHub's answers, apt, systemd, firewall, SSH, Caddy/HTTPS.
 "Same" = tables, sales count and sum, ledger rows, users, password hashes, languages, custom fields, doctypes, program code, apps.txt, login 200.
@@ -48,6 +48,23 @@ Good install with the final code: PASS (204 s). The final service.py ran the goo
 Also PASS with this code: good install (187 s); killed mid-install with the containers down -> returned, same (206 s).
 NOT TESTED: systemd, a real reboot, Caddy, GitHub's real answers, Arm, the real download of flit_core, a phone's browser.
 Known: a pause_scheduler that was set by hand before an update is taken off by it.
+
+## After review 2 of the repo version (30 Dec, fourth real run, base = paris-update-svc e84cea2 + proposed-copy-only.diff)
+| point | change | result |
+|---|---|---|
+| 1 start after a cut without internet | cut() always starts with PARIS_GOING_BACK | PASS: cut in the backup, containers down, https cut off -> started, refused, same |
+| 2, 3 flit_core | one exact wheel (3.12.0, sha256 in service.py) on the server's disk, checksum checked at every use, installed with --no-index where it is missing, also while going back | PASS: really downloaded; all program containers made new, the package removed, internet cut -> returned, same (390 s) |
+| 4 apt after a cut | quiet_apt() in install() (5 minutes, then BUSY) and cut() (30 minutes, then on); also sees the running apt services, not only the lock | logic test; systemctl is a stub |
+| 5 jobs left paused | `unpause` mark, tried every minute | logic test |
+| 6 installed version without the way back | refused REBUILD_REFUSED: PARIS_GOING_BACK in both scripts and APP_COPY_ONLY in app_runtime.sh must be there | logic test; the real runs passed this check |
+| 7 service.py.next | read once, compiled, written with fsync, replaced | PASS in the good install |
+| 9 config files | read back: content, owner, mode must be equal, else the step fails | runs in every case above |
+| 10 one app migrating beside the failed version of another | every app's code first (APP_COPY_ONLY=1), then the migrations | PASS: order in the log is copy, copy, migrate, migrate |
+| 11 IPv6 | hidden | logic test |
+| 12 | paused(), checksum, addresses have tests; the rest only runs for real | |
+Also PASS with this code: good install (199 s); killed mid-install with the containers down -> returned, same (259 s).
+In the "all containers new" run the watcher shows "on" once in the middle: it also prints that when the backend container does not exist for a moment.
+NOT TESTED: systemd, a real reboot, whether apt-daily fires at boot, Caddy, GitHub's real answers, Arm, this image's sudoers on the server, a phone's browser.
 
 ## To add
 server_setup.sh, as root (nothing of it uses the ubuntu checkout after this):
