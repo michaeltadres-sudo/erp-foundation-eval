@@ -24,7 +24,7 @@ def test_the_managers():
     t = L()
     by = {m["id"]: m["checks"] for m in t.MANAGERS}
     assert by["purchasing"] == ("PU1", "PU2", "PU3", "PU4") and by["stock"] == ("ST1", "ST2", "ST3", "ST4", "ST5", "ST6")
-    assert t.WEEKLY == {"ST2", "ST3", "HR1"}
+    assert t.WEEKLY - {"FI7"} == {"ST2", "ST3", "HR1"}          # D-072: step 9 adds FI7 (test_team_step9 pins the whole set)
     for c in ("PU1", "ST2"):
         assert f'"{c}": {c.lower()}' in CH and f'"{c}":' in CH.split("NEEDS =")[1]
 
