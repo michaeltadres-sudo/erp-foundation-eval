@@ -63,6 +63,15 @@ def raises(fn, code=None):
     return False, "not refused"
 
 
+def reads_none(user, doctype):
+    """No rows, or refused outright (a role with no read at all gets a PermissionError from get_list)."""
+    try:
+        rows = as_user(user, lambda: frappe.get_list(doctype, pluck="name"))
+    except frappe.PermissionError:
+        return True, "refused"
+    return not rows, f"{len(rows)} rows"
+
+
 def as_user(user, fn):
     from paris_erp import branch as B
     frappe.set_user(user)
@@ -205,7 +214,13 @@ def _run():
         {"doctype": "PARIS Production Log", "work_date": nowdate(), "employee": E["piece"], "operation": OPS["sew"], "good_qty": 5,
          "status": "Approved"}).insert(ignore_permissions=True)), "PAY_LOCKED"))
     frappe.db.rollback()
-    check("who_recorded_does_not_decide", lambda: refused(lambda: as_user(U["sup"], lambda: PY.decide_production(L1["name"], 1)), "SELF"))
+    # CI run 52680623488: a supervisor without PROD-APPROVE is refused before SELF is looked at; SELF is proved with the manager, who holds both
+    check("a_supervisor_without_the_right_does_not_decide", lambda: refused(lambda: as_user(U["sup"], lambda: PY.decide_production(L1["name"], 1)), "NOT_ALLOWED"))
+    L5 = rec(U["boss"], E["piece"], OPS["iron"], 4, item=M1)
+    frappe.db.commit()
+    check("who_recorded_does_not_decide", lambda: refused(lambda: as_user(U["boss"], lambda: PY.decide_production(L5["name"], 1)), "SELF"))
+    as_user(OWNER, lambda: PY.decide_production(L5["name"], 0, why()))
+    frappe.db.commit()
     check("an_accountant_does_not_decide", lambda: refused(lambda: as_user(U["acc"], lambda: PY.decide_production(L1["name"], 1))))
     for x in (L1, L2, L3):
         as_user(U["boss"], lambda x=x: PY.decide_production(x["name"], 1))
@@ -258,12 +273,15 @@ def _run():
     check("the_sheet_still_posts_nothing", lambda: (frappe.db.count("Journal Entry") == jes, ""))
     check("the_monthly_worker_keeps_his_salary", lambda: (next(r for r in sh["rows"] if r["employee"] == E["monthly"])["salary"] == 4000, ""))
     check("the_accountant_reads_the_sheet", lambda: (bool(sheet_row(U["acc"])[0]), ""))
-    check("the_supervisor_reads_the_days", lambda: (L1["name"] in as_user(U["sup"], lambda: frappe.get_list("PARIS Production Log", pluck="name")), ""))
-    check("the_supervisor_counts_the_days", lambda: (as_user(U["sup"], lambda: frappe.get_list("PARIS Production Log", fields=["count(name) as n"])[0].n) >= 3, ""))
-    check("a_branch_manager_counts_no_days", lambda: (not as_user(U["mgr"], lambda: frappe.get_list("PARIS Production Log", fields=["count(name) as n"])[0].n), ""))
-    check("a_branch_manager_reads_no_days", lambda: (not as_user(U["mgr"], lambda: frappe.get_list("PARIS Production Log", pluck="name")), ""))
-    check("a_system_manager_reads_no_rate_per_piece", lambda: (not as_user(U["sysmgr"], lambda: frappe.get_list("PARIS Piece Rate", pluck="name")), ""))
-    check("the_supervisor_reads_no_rate_per_piece", lambda: (not as_user(U["sup"], lambda: frappe.get_list("PARIS Piece Rate", pluck="name")), ""))
+    check("the_manager_reads_the_days", lambda: (L1["name"] in as_user(U["boss"], lambda: frappe.get_list("PARIS Production Log", pluck="name")), ""))
+    sees = as_user(U["sup"], lambda: frappe.get_list("PARIS Production Log", pluck="name"))
+    _info(f"a supervisor linked to an employee record sees {len(sees)} production days in the desk list (ERPNext's user permission on Employee)")
+    # CI run 52680623488: a supervisor linked to an Employee record sees, by ERPNext's own user permission on Employee, only days of that record
+    # in the desk list (the program's calls are not affected); the reads are proved with the manager, who has no Employee record
+    check("the_manager_counts_the_days", lambda: (as_user(U["boss"], lambda: frappe.get_list("PARIS Production Log", fields=["count(name) as n"])[0].n) >= 3, ""))
+    check("a_branch_manager_reads_no_days", lambda: reads_none(U["mgr"], "PARIS Production Log"))
+    check("a_system_manager_reads_no_rate_per_piece", lambda: reads_none(U["sysmgr"], "PARIS Piece Rate"))
+    check("the_supervisor_reads_no_rate_per_piece", lambda: reads_none(U["sup"], "PARIS Piece Rate"))
     check("the_owner_reads_the_rates", lambda: (R2 in as_user(OWNER, lambda: frappe.get_list("PARIS Piece Rate", pluck="name")), ""))
     if OW.owner_account():
         for path in (f"/api/resource/PARIS Piece Rate/{R1}", f"/api/resource/PARIS Production Log/{L1['name']}", "/api/method/paris_erp.payroll.record_production"):
