@@ -134,7 +134,7 @@ def _run():
          "sysmgr": make_user("sys", ["System Manager"]), "mgr": make_user("mgr", ["PARIS Branch Manager"])}
     OWNER = OW.owner_account() or "Administrator"
     E = {"piece": make_employee("PIECE"), "monthly": make_employee("MONTHLY"), "sup": make_employee("SUP", user=U["sup"])}
-    OPS = {"sew": make_operation("SEW"), "iron": make_operation("IRON")}
+    OPS = {"sew": make_operation("SEW"), "iron": make_operation("IRON"), "cut": make_operation("CUT")}
     M1 = make_item("M1")
     frappe.db.commit()
     month = nowdate()[:7]
@@ -160,9 +160,27 @@ def _run():
     R2 = prate(OWNER, OPS["sew"], 3, item=M1)
     frappe.db.commit()
     check("the_rate_is_logged", lambda: bool(frappe.get_all("PARIS Audit Log", filters={"event": "piece_rate_set", "reference_name": R1}, limit=1)))
-    check("one_rate_per_stage_model_and_month", lambda: raises(lambda: prate(OWNER, OPS["sew"], 5)))
+    check("one_rate_per_stage_model_and_month", lambda: raises(lambda: prate(OWNER, OPS["sew"], 5), "DUPLICATE"))
     frappe.db.rollback()
     check("a_rate_is_never_deleted", lambda: raises(lambda: frappe.get_doc("PARIS Piece Rate", R1).run_method("on_trash"), "PAY_LOCKED"))
+    check("a_rate_is_never_deleted_by_the_desk", lambda: raises(lambda: as_user(OWNER, lambda: frappe.delete_doc("PARIS Piece Rate", R1))))
+    frappe.db.rollback()
+
+    def edit_rate(user, name, **kw):
+        def go():
+            d = frappe.get_doc("PARIS Piece Rate", name)
+            d.update(kw)
+            d.save()
+        return as_user(user, go)
+    check("a_rate_keeps_its_stage", lambda: raises(lambda: edit_rate(OWNER, R1, operation=OPS["iron"], reason=why()), "PAY_LOCKED"))
+    frappe.db.rollback()
+    check("a_rate_change_needs_a_new_reason", lambda: raises(lambda: edit_rate(OWNER, R1, rate=4), "REASON"))
+    frappe.db.rollback()
+    check("a_system_manager_does_not_change_a_rate", lambda: refused(lambda: edit_rate(U["sysmgr"], R1, rate=50, reason=why())))
+    frappe.db.rollback()
+    check("a_system_manager_does_not_add_a_rate", lambda: refused(lambda: as_user(U["sysmgr"], lambda: frappe.client.insert({"doctype": "PARIS Piece Rate",
+        "operation": OPS["iron"], "rate": 50, "from_month": month, "reason": why()}))))
+    frappe.db.rollback()
 
     def rec(user, emp, op, good, bad=0, item=None, day=None):
         return as_user(user, lambda: PY.record_production(emp, op, day or nowdate(), good, bad, item=item))
@@ -177,6 +195,9 @@ def _run():
     check("a_future_day_is_refused", lambda: raises(lambda: rec(U["sup"], E["piece"], OPS["sew"], 5, day=add_days(nowdate(), 1)), "FUTURE"))
     for good, bad in ((0, 0), (1.5, 0), (-3, 0)):
         check(f"bad_pieces_are_refused_{str(good).replace('.', '_').replace('-', 'm')}", lambda good=good, bad=bad: raises(lambda: rec(U["sup"], E["piece"], OPS["sew"], good, bad), "BAD_PAYLOAD"))
+    check("an_empty_day_is_refused", lambda: raises(lambda: as_user(U["sup"], lambda: PY.record_production(E["piece"], OPS["sew"], "", 5)), "BAD_PAYLOAD"))
+    check("a_day_before_last_month_is_refused", lambda: raises(lambda: rec(U["sup"], E["piece"], OPS["sew"], 5, day=add_days(nowdate()[:8] + "01", -40)), "TOO_OLD"))
+    check("the_same_day_twice_is_refused", lambda: raises(lambda: rec(U["sup"], E["piece"], OPS["sew"], 7), "DUPLICATE"))
     check("an_accountant_does_not_record", lambda: refused(lambda: rec(U["acc"], E["piece"], OPS["sew"], 5)))
     check("a_branch_manager_does_not_record", lambda: refused(lambda: rec(U["mgr"], E["piece"], OPS["sew"], 5)))
     check("a_direct_insert_is_refused", lambda: raises(lambda: as_user(U["sup"], lambda: frappe.get_doc(
@@ -190,28 +211,55 @@ def _run():
     frappe.db.commit()
     check("the_manager_approves", lambda: (frappe.db.get_value("PARIS Production Log", L1["name"], "status") == "Approved", ""))
     check("a_decided_day_is_not_decided_again", lambda: raises(lambda: as_user(U["boss"], lambda: PY.decide_production(L1["name"], 0, why())), "PAY_LOCKED"))
-    L4 = rec(U["sup"], E["piece"], OPS["sew"], 999)
+    L4 = rec(U["sup"], E["piece"], OPS["cut"], 999)
     frappe.db.commit()
-    check("a_rejection_needs_a_reason", lambda: raises(lambda: as_user(U["boss"], lambda: PY.decide_production(L4["name"], 0, ""))))
+    check("a_rejection_needs_a_reason", lambda: raises(lambda: as_user(U["boss"], lambda: PY.decide_production(L4["name"], 0, "")), "REASON"))
     as_user(U["boss"], lambda: PY.decide_production(L4["name"], 0, why()))
     frappe.db.commit()
 
     def sheet_row(user=None):
         sh = as_user(user or OWNER, lambda: PY.monthly_sheet(month))
         return next((r for r in sh["rows"] if r["employee"] == E["piece"]), None), sh
+    def set_defect(user, value, reason=True):
+        def go():
+            st = frappe.get_single("PARIS Settings")
+            st.piece_defect_pay = value
+            if reason:
+                st.limit_change_reason = f"TEST PIECE run {TAG} how a defective piece is paid {secrets.token_hex(2)}"
+            st.save(ignore_permissions=True)
+        return as_user(user, go)
+    before_defect = frappe.db.get_single_value("PARIS Settings", "piece_defect_pay")
+    check("a_system_manager_does_not_set_the_defect_pay", lambda: refused(lambda: set_defect(U["sysmgr"], "Full"), "OWNER_ONLY"))
+    frappe.db.rollback()
+    if OW.owner_account() and OW.owner_account() != "Administrator":
+        check("administrator_does_not_set_the_defect_pay", lambda: refused(lambda: set_defect("Administrator", "Full"), "OWNER_ONLY"))
+        frappe.db.rollback()
+    check("the_owner_sets_the_defect_pay_with_a_reason_only", lambda: raises(lambda: set_defect(OWNER, "Full" if before_defect != "Full" else "Half", reason=False), "REASON"))
+    frappe.db.rollback()
     frappe.db.sql("delete from `tabSingles` where `doctype` = 'PARIS Settings' and `field` = 'piece_defect_pay'")
     row, sh = sheet_row()
     # sewing 100 good + 10 defective at 2 (defect: None until he chooses) + 50 of M1 at its own 3; ironing has no rate: 0, flagged; the rejected day counts nothing
     check("the_sheet_adds_the_approved_pieces", lambda: (row and row["piece_pay"] == 2 * 100 + 3 * 50 and row["salary"] == 0 and row["piece_no_rate"] == [OPS["iron"]]
                                                        and row["net"] == row["piece_pay"] and row["pieces_made"] == 180 and row["pieces_defective"] == 10, str(row)))
-    frappe.db.sql("insert into `tabSingles` (`doctype`, `field`, `value`) values ('PARIS Settings', 'piece_defect_pay', 'Half')")
+    set_defect(OWNER, "Half")
     row_h, _sh = sheet_row()
     check("a_defective_piece_as_the_owner_set_it", lambda: (row_h and row_h["piece_pay"] == 2 * (100 + 5) + 3 * 50, str(row_h)))
     frappe.db.rollback()
-    check("the_sheet_still_posts_nothing", lambda: ("piece_pay" in sh["totals"], ""))
+    check("the_sheet_totals_the_piece_pay", lambda: (sh["totals"]["piece_pay"] >= 350, str(sh["totals"])))
+    # review #2: the owner turns the worker back to a monthly salary for this month: his approved days pay nothing, flagged, never both
+    frappe.db.set_value("PARIS Pay Rate", frappe.get_all("PARIS Pay Rate", filters={"employee": E["piece"]}, pluck="name")[0], {"pay_mode": "Monthly", "monthly_salary": 1234},
+                        update_modified=False)
+    row_m, _sh = sheet_row()
+    check("no_piece_pay_in_a_salary_month", lambda: (row_m and row_m["piece_pay"] == 0 and row_m["salary"] == 1234 and row_m.get("piece_mode_mismatch"), str(row_m)))
+    frappe.db.rollback()
+    jes = frappe.db.count("Journal Entry")
+    sheet_row()
+    check("the_sheet_still_posts_nothing", lambda: (frappe.db.count("Journal Entry") == jes, ""))
     check("the_monthly_worker_keeps_his_salary", lambda: (next(r for r in sh["rows"] if r["employee"] == E["monthly"])["salary"] == 4000, ""))
     check("the_accountant_reads_the_sheet", lambda: (bool(sheet_row(U["acc"])[0]), ""))
     check("the_supervisor_reads_the_days", lambda: (L1["name"] in as_user(U["sup"], lambda: frappe.get_list("PARIS Production Log", pluck="name")), ""))
+    check("the_supervisor_counts_the_days", lambda: (as_user(U["sup"], lambda: frappe.get_list("PARIS Production Log", fields=["count(name) as n"])[0].n) >= 3, ""))
+    check("a_branch_manager_counts_no_days", lambda: (not as_user(U["mgr"], lambda: frappe.get_list("PARIS Production Log", fields=["count(name) as n"])[0].n), ""))
     check("a_branch_manager_reads_no_days", lambda: (not as_user(U["mgr"], lambda: frappe.get_list("PARIS Production Log", pluck="name")), ""))
     check("a_system_manager_reads_no_rate_per_piece", lambda: (not as_user(U["sysmgr"], lambda: frappe.get_list("PARIS Piece Rate", pluck="name")), ""))
     check("the_supervisor_reads_no_rate_per_piece", lambda: (not as_user(U["sup"], lambda: frappe.get_list("PARIS Piece Rate", pluck="name")), ""))

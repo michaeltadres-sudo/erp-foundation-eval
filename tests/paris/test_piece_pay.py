@@ -6,7 +6,7 @@ like a salary). A supervisor records each day's pieces per worker and stage (PAR
 himself; only for a worker paid by the piece that month); someone else approves it (the owner, or PROD-APPROVE; never the one who recorded it,
 never the worker; decided once, never changed). A defective piece is paid in full, half or not at all: an owner setting (piece_defect_pay,
 "None" until he chooses). The monthly sheet adds the piece pay of the approved days at the rate of that month; a stage with no rate pays 0
-and is flagged. Nothing is paid or posted. Runtime: tests/paris/payroll_runtime_attacks.py."""
+and is flagged. Nothing is paid or posted. Runtime: tests/paris/piece_runtime_attacks.py."""
 import importlib.util
 import json
 import pathlib
@@ -129,3 +129,58 @@ def test_who_reads_piece_rates_and_production_days():
     assert '"PROD-RECORD"' in pp and '"PROD-APPROVE"' in pp and "_can_view(user)" in pp and 'ptype in ("read", "report", "print", "export")' in pp
     rr = _fn("refuse_request")
     assert "PIECE" in rr and "PROD" in rr                                                           # D-036 at the route for both
+
+
+# ---------------------------------------------------------------- review 1 (PIECE-1)
+def test_review1_the_defect_setting_is_the_owners_through_the_settings_screen():
+    """#1: a text setting is compared as text only where overdue.text_setting_changes looks; every limits.TEXT_SETTINGS_FIELDS is there,
+    so a non-owner's change is OWNER_ONLY and the owner's needs a fresh reason."""
+    lim = (APP / "limits.py").read_text(encoding="utf-8")
+    od = (APP / "overdue.py").read_text(encoding="utf-8")
+    fields = set()
+    for line in lim.splitlines():
+        if line.startswith("TEXT_SETTINGS_FIELDS"):
+            fields |= set(eval(line.split("=", 1)[1].split("#")[0].strip()))       # noqa: S307 - a literal tuple of our own source
+    ts = od[od.index("TEXT_SETTINGS = "):]
+    ts = set(eval(ts[len("TEXT_SETTINGS = "):ts.index("\n")].split("#")[0].strip()))   # noqa: S307
+    assert "piece_defect_pay" in fields and fields <= ts, fields - ts
+
+
+def test_review1_piece_pay_only_in_a_piece_month():
+    """#2: a month the owner turned back to a monthly salary pays no pieces (flagged), and a day is approved only while the worker is paid by the piece."""
+    s = _fn("monthly_sheet")
+    assert '_pay_mode(e, mon)' in s and "piece_mode_mismatch" in s and 'amount=0.0' in s
+    d = _fn("decide_production")
+    assert "_pay_mode(" in d and "NOT_PIECE" in d
+
+
+def test_review1_one_day_is_recorded_once():
+    """#5: the same worker, day, stage and model is recorded once (a pending or approved one stops a second), serialised on the worker's row."""
+    r = _fn("record_production")
+    assert "DUPLICATE" in r and "`tabEmployee`" in r and "for update" in r and '["in", ["Pending", "Approved"]]' in r
+
+
+def test_review1_no_empty_or_old_day():
+    """#6: an empty day is refused (getdate would read it as today), and a day before the previous month is refused (an old sheet is not rewritten)."""
+    L = _logic()
+    assert L.oldest_day("2027-03-15") == "2027-02-01" and L.oldest_day("2027-01-02") == "2026-12-01"
+    r = _fn("record_production")
+    assert "not work_date" in r and "TOO_OLD" in r and "L.oldest_day(" in r
+
+
+def test_review1_the_rate_key_is_short_and_a_second_rate_is_refused_by_name():
+    """#8: the key is a hash (a long stage plus a long model fits), and a second rate for the same key is refused as DUPLICATE before the database."""
+    v = _fn("validate_piece_rate")
+    assert "hashlib.sha1(" in v and "DUPLICATE" in v
+
+
+def test_review1_the_sheet_shows_the_piece_pay():
+    """#3, #4: the screen and the CSV show the piece pay, the pieces made and defective, and the flags (a stage with no rate, a piece day in a salary month)."""
+    L = _logic()
+    for c in ("piece_pay", "pieces_made", "pieces_defective", "piece_no_rate"):
+        assert c in L.COLUMNS and c in L.AR
+    assert L.AR["pieces"] == "قطع مبيعة" and L.AR["pieces_made"] != L.AR["pieces"]
+    body = L.csv_text([{"employee_name": "x", "piece_no_rate": ["SEW", "IRON"], "piece_pay": 5}])
+    assert "SEW، IRON" in body or "SEW, IRON" in body
+    js = (APP / "paris_erp/page/paris_payroll/paris_payroll.js").read_text(encoding="utf-8")
+    assert '"piece_pay"' in js and "piece_no_rate" in js and "piece_mode_mismatch" in js and "pieces_made" in js
