@@ -73,7 +73,7 @@ def ipv6(text):
 
 def clean(text):
     """ASCII, one line, long tokens hidden, 200 characters: `detail` is for us, the page never shows it."""
-    text = re.sub(r"[A-Za-z0-9.-]*\.sslip\.io|\b\d{1,3}(\.\d{1,3}){3}\b", "(server)", str(text))
+    text = re.sub(r"[A-Za-z0-9.-]*\.sslip\.io|\b\d{1,3}(\.\d{1,3}){3}\b", "(server)", str(text)[:2000])
     text = re.sub(r"[0-9a-fA-F:]*:[0-9a-fA-F:]*:[0-9a-fA-F:]*", lambda m: "(server)" if ipv6(m[0]) else m[0], text)
     text = re.sub(r"[A-Za-z0-9+/=_-]{41,}", "(redacted)", str(text).encode("ascii", "replace").decode())
     return " ".join(text.split())[:200]
@@ -95,7 +95,7 @@ class Host:
         kw.setdefault("stdin", subprocess.DEVNULL)
         try:
             p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, start_new_session=True, umask=0o022, cwd=self.app,
-                                 env={"HOME": "/root", **os.environ, **(env or {})}, **kw)      # umask as by hand: Caddy must read what server_setup.sh writes
+                                 env={"HOME": "/root", **{k: v for k, v in os.environ.items() if k not in ("APP_COPY_ONLY", "PARIS_GOING_BACK")}, **(env or {})}, **kw)      # umask as by hand: Caddy must read what server_setup.sh writes
             try:
                 return p.wait(timeout)
             except subprocess.TimeoutExpired:
@@ -246,7 +246,6 @@ class Host:
 
     def build_package(self, tries=1):
         """Into every container that lacks it, from the file on disk: neither an update nor going back needs PyPI for it."""
-        f = self.wheel()
         for svc in WEB:
             box, py = f"frappe_docker-{svc}-1", "/home/frappe/frappe-bench/env/bin/python"
             for n in range(tries):
@@ -254,6 +253,10 @@ class Host:
                     time.sleep(5)             # a container that is still starting
                 if self.run(["docker", "exec", box, py, "-c", "import flit_core"], 60) == 0:
                     break
+                try:
+                    f = self.wheel()          # only when it is needed: a container that has the package needs no file and no internet
+                except Exception:             # the container may only be starting: look again, as often as asked
+                    continue
                 if self.run(["docker", "cp", str(f), f"{box}:/tmp/{f.name}"], 60) == 0 \
                         and self.run(["docker", "exec", "-u", "root", box, "chmod", "644", f"/tmp/{f.name}"], 60) == 0 \
                         and self.run(["docker", "exec", box, py, "-m", "pip", "install", "-q", "--no-index", "--no-deps", f"/tmp/{f.name}"], 120) == 0:
@@ -264,6 +267,7 @@ class Host:
 
     def prepare(self):
         """Going back must not need the internet: what it needs is fetched now, while nothing has changed."""
+        self.wheel()
         self.build_package()
 
     # ---- the program (untrusted answers)
@@ -427,7 +431,9 @@ class Host:
         # first every app's old code into every container, then the migrations: none may run beside an app that is still the failed version
         for how in ("APP_COPY_ONLY=1 ", ""):
             for a in apps:
-                must(self.as_ubuntu(f"{how}bash scripts/app_runtime.sh apps/{a} {a}", log, 1800, back=True) == 0, f"old code of {a} {how}")
+                def step():
+                    return self.as_ubuntu(f"{how}bash scripts/app_runtime.sh apps/{a} {a}", log, 1800, back=True) == 0
+                must(step() or step(), f"old code of {a} {how}")      # once more: a passing fault must not leave the site closed
         self.conf_write(conf)
         # PARIS_GOING_BACK: apt and the https check may fail without stopping (no internet is a likely reason to be here)
         must(self.run(["bash", str(self.app / "deploy/trial/server_setup.sh")], 1800, log, {"TRIAL_HOSTNAME": self.hostname(), "PARIS_GOING_BACK": "1"}) == 0, "server set-up")

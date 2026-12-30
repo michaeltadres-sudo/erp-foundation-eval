@@ -253,6 +253,21 @@ class Small(unittest.TestCase):
             with self.assertRaises(RuntimeError): h.wheel()
             self.assertEqual(list((h.root / "wheels").iterdir()), []); self.assertEqual(len(got), 1)
 
+    def test_package_present_needs_no_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = S.Host(d + "/s", d, d + "/open"); cmds = []
+            def no(): raise AssertionError("the file was asked for")
+            h.wheel = no; h.run = lambda cmd, *a, **k: cmds.append(cmd) or 0; h.build_package(); self.assertEqual(len(cmds), len(S.WEB))
+            h.run = lambda cmd, *a, **k: 1
+            with self.assertRaises(RuntimeError): h.build_package()
+            n = iter([1, 1]); h.run = lambda cmd, *a, **k: next(n, 0); real, S.time.sleep = S.time.sleep, lambda x: None; self.addCleanup(setattr, S.time, "sleep", real)
+            h.build_package(tries=3)                      # still starting twice, no file, no internet: found at the third look
+
+    def test_environment_is_clean(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = S.Host(d + "/s", d, d + "/open"); os.environ["APP_COPY_ONLY"] = "1"; self.addCleanup(os.environ.pop, "APP_COPY_ONLY", None)
+            self.assertEqual(h.run(["sh", "-c", 'test -z "$APP_COPY_ONLY"'], 5), 0); self.assertEqual(h.run(["sh", "-c", 'test "$X" = 1'], 5, env={"X": "1"}), 0)
+
     def test_clean_addresses(self):
         self.assertEqual(S.clean("[trial 07:35:54] STOP at 2603:c020:4:9100::1 and fe80::1"), "[trial 07:35:54] STOP at (server) and (server)")
 

@@ -2,7 +2,7 @@
 
 NOT installed on the trial copy. Installing it there needs مايكل's own yes at that time.
 ## Tests (29 Dec 2026)
-Logic, fakes only: `python3 -m unittest test_service` = 42 pass.
+Logic, fakes only: `python3 -m unittest test_service` = 44 pass.
 Real run in the server thread's own workspace (x86 container, full lab copy with fake data, from ba65007; scripts in real-run/). REAL: containers, database,
 dump, bootstrap.sh, trial_up.sh, go_back(). STUBS: GitHub's answers, apt, systemd, firewall, SSH, Caddy/HTTPS.
 "Same" = tables, sales count and sum, ledger rows, users, password hashes, languages, custom fields, doctypes, program code, apps.txt, login 200.
@@ -65,6 +65,21 @@ Known: a pause_scheduler that was set by hand before an update is taken off by i
 Also PASS with this code: good install (199 s); killed mid-install with the containers down -> returned, same (259 s).
 In the "all containers new" run the watcher shows "on" once in the middle: it also prints that when the backend container does not exist for a moment.
 NOT TESTED: systemd, a real reboot, whether apt-daily fires at boot, Caddy, GitHub's real answers, Arm, this image's sudoers on the server, a phone's browser.
+
+## After review 3 (30 Dec, fifth real run; service.py only)
+| point | change | result |
+|---|---|---|
+| 1 the wheel file is asked for although every container has the package | only for a container that lacks it; a container that is still starting is looked at again | PASS: file gone and internet cut -> returned, same (378 s) |
+| 2 a passing fault while going back | every app's step gets a second try | PASS in the same run: one migrate failed once |
+| 3 APP_COPY_ONLY in root's environment | dropped, PARIS_GOING_BACK too | logic test |
+Good install: PASS (193 s). After these two runs only the "still starting" look was added: logic test and a short real check (package put back into a restarted container).
+Known limits: the wheel is not checked again inside the container (the frappe user owns that environment anyway); clean() can hide harmless text that reads as an address; a systemctl
+timeout fails one tick; cut() can wait 30 minutes for the server's own updates; the unpause mark overrides a pause set by hand; apt runs outside the two apt-daily services are seen only
+by the lock; the systemd unit and timer files are replaced during an update; a bootstrap.sh by hand can slip in just before the service's own.
+
+## First time on a server
+The version that brings this service in goes on by hand with bootstrap.sh, as every version until now. The button works from the version after it: an installed version
+without the way back is refused with REBUILD_REFUSED.
 
 ## To add
 server_setup.sh, as root (nothing of it uses the ubuntu checkout after this):
