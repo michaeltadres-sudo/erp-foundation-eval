@@ -12,9 +12,9 @@ OPEN_STATES = ("new", "seen", "mine", "snoozed")
 MANAGERS = (
     {"id": "executive", "name_ar": "المدير التنفيذي", "checks": ("EX1", "EX2")},
     {"id": "sales", "name_ar": "مدير المبيعات", "checks": ("SA1", "SA2")},
-    {"id": "stock", "name_ar": "مدير المخزن", "checks": ("ST1", "ST3", "ST4", "ST5", "ST6")},
+    {"id": "stock", "name_ar": "مدير المخزن", "checks": ("ST1", "ST2", "ST3", "ST4", "ST5", "ST6")},
     {"id": "accounts", "name_ar": "مدير الحسابات", "checks": ("FI1", "FI2", "FI3", "FI4", "FI6", "FI9")},
-    {"id": "purchasing", "name_ar": "مدير المشتريات", "checks": ("PU2", "PU3", "PU4")},
+    {"id": "purchasing", "name_ar": "مدير المشتريات", "checks": ("PU1", "PU2", "PU3", "PU4")},
     {"id": "production", "name_ar": "مدير الإنتاج", "checks": (), "waiting": "مستني نسخة المصنع"},
     {"id": "staff", "name_ar": "مدير الموظفين", "checks": ("HR1",)},
     {"id": "customers", "name_ar": "مدير العملاء", "checks": ("CU1",), "learning": True},
@@ -29,7 +29,7 @@ NO_DISMISS = {"ST1", "RI5"}
 CLOSES_ONLY_BY_ITSELF = {"ST1"}
 
 # checks that run once a week (Saturday's round), or whenever he presses «راجع دلوقتي»
-WEEKLY = {"ST3", "HR1"}
+WEEKLY = {"ST2", "ST3", "HR1"}
 SATURDAY = 5          # Python's weekday(): Monday is 0
 # an F15 rule whose problem has its own check: once that check is built, RI1 leaves the rule to it (one problem, one card)
 COVERED_BY = {"cash_diff_repeat": "FI1"}          # high_discount stays RI1's (one invoice); only a branch day SA2 raised is left out
@@ -59,6 +59,56 @@ def attendance_window(today):
     if end < first or (end - first).days + 1 < ATTENDANCE_MIN_DAYS:
         return None
     return first, end
+
+
+RUNOUT_HIGH_DAYS = 7          # PU1: High when an item runs out within a week
+DEAD_TOP = 5                  # ST2: the models named on the card
+
+
+def runout_days(available, velocity):
+    """PU1: days until an item's stock runs out at its weekly sales (None when nothing sells: it never runs out)."""
+    v = float(velocity or 0)
+    if v <= 0:
+        return None
+    return max(0, int(float(available or 0) * 7 / v))
+
+
+def runout_by_supplier(lines):
+    """PU1: the purchase suggestions' lines that run out before a new order could arrive (days left under the supplier's lead days) and that
+    need ordering, grouped per supplier: {supplier: {"items", "min_days", "amount"}} (a line with no supplier is the screen's own warning)."""
+    out = {}
+    for x in lines or []:
+        if not x.get("supplier") or float(x.get("suggested") or 0) <= 0:
+            continue
+        d = runout_days(x.get("available"), x.get("velocity"))
+        if d is None or d >= int(x.get("lead_days") or 0):
+            continue
+        g = out.setdefault(x["supplier"], {"items": 0, "min_days": d, "amount": 0.0})
+        g["items"] += 1
+        g["min_days"] = min(g["min_days"], d)
+        g["amount"] = round(g["amount"] + float(x.get("amount") or 0), 2)
+    return out
+
+
+def runout_severity(min_days):
+    return "High" if int(min_days) < RUNOUT_HIGH_DAYS else "Medium"
+
+
+def dead_by_branch(rows):
+    """ST2: the dead stock screen's branch rows (the chain rows left out), per branch: {branch: {"items", "qty", "top": 5 models by pieces}}."""
+    out = {}
+    for r in rows or []:
+        if r.get("chain") or not r.get("branch"):
+            continue
+        g = out.setdefault(r["branch"], {"items": 0, "qty": 0.0, "_m": {}})
+        g["items"] += 1
+        g["qty"] += float(r.get("qty") or 0)
+        m = str(r.get("model") or r.get("item_code") or "")
+        g["_m"][m] = g["_m"].get(m, 0.0) + float(r.get("qty") or 0)
+    for g in out.values():
+        g["top"] = [m for m, _q in sorted(g.pop("_m").items(), key=lambda kv: (-kv[1], kv[0]))[:DEAD_TOP]]
+        g["qty"] = round(g["qty"], 2)
+    return out
 
 
 def prev_month(month):

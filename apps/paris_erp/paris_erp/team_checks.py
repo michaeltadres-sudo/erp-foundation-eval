@@ -489,6 +489,36 @@ def pu4(ctx):
 
 
 # ---------------------------------------------------------------- step 7 (design 2.4): purchasing PU2 / PU3, accounts FI9, staff HR1
+def pu1(ctx):
+    """PU1: items that run out before new goods can arrive (the purchase suggestions' own lines), one card per supplier; High under 7 days."""
+    from paris_erp import auto_po as AP
+
+    lines, _notes = AP.compute(AP.settings())
+    cards = []
+    for sup, g in sorted(L.runout_by_supplier(lines).items()):
+        cards.append(_card("PU1", "S", None, None, sup, "", L.runout_severity(g["min_days"]),
+                           f"{g['items']} صنف من {L.safe_name(sup)} هيخلص قبل ما طلبية جديدة توصل (أقربهم بعد {g['min_days']} يوم)",
+                           ["افتح اقتراحات الشراء واعمل طلبية للمورد ده"], "purchase", quantity=g["items"], amount=g["amount"]))
+    return _done(cards)
+
+
+def st2(ctx):
+    """ST2 (weekly): dead or slow stock per branch (the dead stock screen's own rows), with its top 5 models; no value on the card."""
+    from paris_erp import dead_stock as DS
+
+    rows, _notes = DS.compute(DS.branches(), DS.settings(), chain=True)
+    cards = []
+    for b, g in sorted(L.dead_by_branch(rows).items()):
+        co = frappe.db.get_value("Warehouse", b, "company")
+        if not co or (ctx["companies"] and co not in ctx["companies"]):
+            continue
+        top = "، ".join(L.safe_name(m) for m in g["top"])
+        cards.append(_card("ST2", "S", co, b, b, "", "Medium", f"{g['items']} صنف واقف في {_branch_name(b)} ({g['qty']:,.0f} قطعة)",
+                           [f"أكتر موديلات واقفة: {top}", "قرّر لكل موديل: نقل لفرع بيبيعه أو عرض عليه"], "stock",
+                           quantity=g["qty"]))
+    return _done(cards)
+
+
 def pu2(ctx):
     """PU2: an open supplier price rise (the supplier alerts' own Price Change / Landed Cost rows), one card per alert. Cost: the owner's."""
     rows = frappe.get_all("PARIS Supplier Alert", filters={"status": "Open", "kind": ["in", ["Price Change", "Landed Cost"]], "difference": [">", 0]},
@@ -577,11 +607,12 @@ def hr1(ctx):
 
 CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST3": st3, "ST4": st4, "RI1": ri1, "RI3": ri3, "RI4": ri4, "RI5": ri5,
           "FI1": fi1, "FI3": fi3, "FI4": fi4, "FI6": fi6, "PU4": pu4, "SA1": sa1, "SA2": sa2,
-          "ST5": st5, "ST6": st6, "FI2": fi2, "CU1": cu1, "PU2": pu2, "PU3": pu3, "FI9": fi9, "HR1": hr1}
+          "ST5": st5, "ST6": st6, "FI2": fi2, "CU1": cu1, "PU2": pu2, "PU3": pu3, "FI9": fi9, "HR1": hr1, "PU1": pu1, "ST2": st2}
 NEEDS = {"EX1": "paris_erp.approvals", "ST1": "PARIS Stocktake", "RI4": "PARIS Sync Issue", "ST4": "paris_erp.month_close",
          "ST3": "PARIS Transfer Suggestion", "RI1": "PARIS Anomaly", "RI5": "PARIS Backup Run",
          "FI1": "paris_erp.daily_report", "ST6": "PARIS Damaged Lot", "FI2": "PARIS Cash Handover", "CU1": "PARIS Deposit", "SA1": "paris_erp.daily_report", "SA2": "paris_erp.daily_report", "FI3": "PARIS Cheque", "FI4": "paris_erp.overdue", "FI6": "PARIS Obligation", "PU4": "paris_erp.auto_po",
-         "PU2": "PARIS Supplier Alert", "PU3": "PARIS Supplier Alert", "FI9": "paris_erp.month_close", "HR1": "paris_erp.attendance"}
+         "PU2": "PARIS Supplier Alert", "PU3": "PARIS Supplier Alert", "FI9": "paris_erp.month_close", "HR1": "paris_erp.attendance",
+         "PU1": "paris_erp.auto_po", "ST2": "paris_erp.dead_stock"}
 
 
 def as_of_dt(ctx):
