@@ -247,11 +247,12 @@ def _run():
                 check("the_work_order_is_done", lambda: (frappe.db.get_value("Work Order", wo, "status") == "Completed", frappe.db.get_value("Work Order", wo, "status")))
     # facts for the owner (no decision here): what a Manufacturing User reads on a BOM
     for who in ("mfg", "boss"):
+        _info(f"{who} reads the BOM")
         try:
-            b = as_user(U[who], lambda: frappe.client.get("BOM", D["bom"]))
+            b = as_user(U[who], lambda who=who: frappe.client.get("BOM", D["bom"]))
             _info(f"{who}_reads_bom total_cost={'shown' if flt(b.get('total_cost')) else 'hidden'} operating_cost={'shown' if flt(b.get('operating_cost')) else 'hidden'} "
                   f"material_rate={'shown' if any(flt(i.get('rate')) for i in b.get('items') or []) else 'hidden'}")
-        except Exception as e:  # noqa: BLE001
+        except BaseException as e:  # noqa: BLE001 - a fact line, whatever stops the read
             _info(f"{who}_reads_bom refused {type(e).__name__}")
 
 

@@ -278,7 +278,7 @@ def _run():
     _info(f"a supervisor linked to an employee record sees {len(sees)} production days in the desk list (ERPNext's user permission on Employee)")
     # CI run 52680623488: a supervisor linked to an Employee record sees, by ERPNext's own user permission on Employee, only days of that record
     # in the desk list (the program's calls are not affected); the reads are proved with the manager, who has no Employee record
-    check("the_manager_counts_the_days", lambda: (as_user(U["boss"], lambda: frappe.get_list("PARIS Production Log", fields=["count(name) as n"])[0].n) >= 3, ""))
+    check("the_manager_reads_every_worker_s_days", lambda: (len(as_user(U["boss"], lambda: frappe.get_list("PARIS Production Log", pluck="name"))) >= 3, ""))
     check("a_branch_manager_reads_no_days", lambda: reads_none(U["mgr"], "PARIS Production Log"))
     check("a_system_manager_reads_no_rate_per_piece", lambda: reads_none(U["sysmgr"], "PARIS Piece Rate"))
     check("the_supervisor_reads_no_rate_per_piece", lambda: reads_none(U["sup"], "PARIS Piece Rate"))
