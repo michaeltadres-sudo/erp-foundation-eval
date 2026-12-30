@@ -12,9 +12,9 @@ State (root only, /var/lib/paris-update):
   last.json        the last result, and whether the program knows it
   stuck            going back failed: the site is kept closed and nothing else is tried; it clears by itself after a good bootstrap by hand
   failed           commits that failed and were taken back; the same one twice is not offered again (once can be a network fault)
-  dumps/ logs/     the last 3 of each
+  dumps/ logs/     the last 3 of each; dumps also hold the site's two config files (with its database password), so the folder is root only
 """
-import contextlib, datetime, fcntl, gzip, json, os, pathlib, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.request
+import contextlib, datetime, fcntl, gzip, io, json, os, pathlib, re, shutil, signal, subprocess, sys, tarfile, threading, time, urllib.error, urllib.request
 
 REPO = "michaeltadres-sudo/erp-foundation-eval"
 API = f"https://api.github.com/repos/{REPO}"
@@ -26,6 +26,10 @@ LOOK_EVERY = 15 * 60       # how often GitHub is asked for a newer version (60 c
 MIN_FREE = 5 * 1024**3
 ID = re.compile(r"[A-Za-z0-9-]{1,40}")
 SHA = re.compile(r"[0-9a-f]{40}")
+LIB = pathlib.Path("/usr/local/lib/paris-update/service.py")
+SITES = "/home/frappe/frappe-bench/sites"
+CONF = ("frontend/site_config.json", "common_site_config.json")
+APT_TIMERS = ["apt-daily.timer", "apt-daily-upgrade.timer"]
 WEB = "backend frontend websocket queue-short queue-long scheduler".split()
 
 CALL = r"""
@@ -55,6 +59,7 @@ def now():
 
 def clean(text):
     """ASCII, one line, long tokens hidden, 200 characters: `detail` is for us, the page never shows it."""
+    text = re.sub(r"[A-Za-z0-9.-]*\.sslip\.io|\b\d{1,3}(\.\d{1,3}){3}\b", "(server)", str(text))
     text = re.sub(r"[A-Za-z0-9+/=_-]{41,}", "(redacted)", str(text).encode("ascii", "replace").decode())
     return " ".join(text.split())[:200]
 
@@ -94,9 +99,13 @@ class Host:
         p = subprocess.run(["sudo", "-u", "ubuntu", "-H", "git", "-C", str(self.app), *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=120, umask=0o022)
         return p.stdout if p.returncode == 0 else None
 
-    def as_ubuntu(self, script, log, timeout):
-        host = self.hostname()
-        return self.run(["sudo", "-u", "ubuntu", "-H", "env", f"TRIAL_HOSTNAME={host}", "sg", "docker", "-c", script], timeout, log)
+    def as_ubuntu(self, script, log, timeout, back=False):
+        env = {"TRIAL_HOSTNAME": self.hostname(), "PARIS_GOING_BACK": "1" if back else ""}
+        return self.run(["sudo", "--preserve-env=TRIAL_HOSTNAME,PARIS_GOING_BACK", "-u", "ubuntu", "-H", "sg", "docker", "-c", script], timeout, log, env)
+
+    def ubuntu_file(self, script, path, text=""):
+        """A file in a folder that ubuntu owns: written as ubuntu, so a link there leads root nowhere."""
+        subprocess.run(["sudo", "-u", "ubuntu", "sh", "-c", script, "sh", str(path)], input=text.encode(), umask=0o022, timeout=30, check=True)
 
     def hostname(self):
         m = re.search(r"^TRIAL_HOSTNAME=([a-z0-9.-]+\.sslip\.io)$", pathlib.Path("/etc/paris-trial.env").read_text(), re.M)
@@ -121,20 +130,82 @@ class Host:
         self.flag.unlink(missing_ok=True)
 
     def open(self):
-        self.flag.touch(mode=0o644)
-        os.chmod(self.flag, 0o644)
-        shutil.chown(self.flag, "ubuntu", "ubuntu")      # trial_up.sh writes it as ubuntu
+        self.ubuntu_file(': > "$1" && chmod 644 "$1"', self.flag)
 
     @contextlib.contextmanager
-    def bootstrap_lock(self):
-        """True when no bootstrap.sh runs; held meanwhile."""
+    def bootstrap_lock(self, wait=0):
+        """True when no bootstrap.sh runs (waiting for one to end when asked); held meanwhile."""
+        end = time.time() + wait
         with open("/var/lock/paris-trial-bootstrap.lock", "a") as f:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                yield False
-                return
+            while True:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.time() >= end:
+                        yield False
+                        return
+                    time.sleep(5)
             yield True
+
+    # ---- the server's own automatic updates (they can restart Docker in the middle)
+    def packages_busy(self):
+        try:
+            with open("/var/lib/dpkg/lock-frontend", "a") as f:
+                fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return False
+
+    def apt_timers(self, what):
+        """Stopped for the time of an update only; a reboot starts them again by itself."""
+        self.run(["systemctl", what, *APT_TIMERS], 60)
+
+    # ---- the site's config files; docker cp also works while the containers are stopped
+    def conf_read(self):
+        out = {}
+        for n in CONF:
+            p = subprocess.run(["docker", "cp", f"frappe_docker-backend-1:{SITES}/{n}", "-"], capture_output=True, timeout=60)
+            with tarfile.open(fileobj=io.BytesIO(p.stdout)) as t:
+                m = t.getmembers()[0]
+                text = t.extractfile(m).read().decode()
+                if not isinstance(json.loads(text), dict):
+                    raise RuntimeError("config file")
+                out[n] = {"text": text, "uid": m.uid, "gid": m.gid, "mode": m.mode}
+        return out
+
+    def conf_write(self, conf):
+        for n, c in conf.items():
+            buf, data = io.BytesIO(), c["text"].encode()
+            with tarfile.open(fileobj=buf, mode="w") as t:
+                m = tarfile.TarInfo(n.split("/")[-1])
+                m.size, m.uid, m.gid, m.mode, m.mtime = len(data), c["uid"], c["gid"], c["mode"], int(time.time())
+                t.addfile(m, io.BytesIO(data))
+            where = f"{SITES}/{n}".rsplit("/", 1)[0]
+            if subprocess.run(["docker", "cp", "-", f"frappe_docker-backend-1:{where}"], input=buf.getvalue(), capture_output=True, timeout=60).returncode != 0:
+                raise RuntimeError("the config file could not be written")
+
+    def paused(self, conf, on):
+        """The same files with the scheduled jobs switched off (or as they were)."""
+        n, out = CONF[0], json.loads(json.dumps(conf))
+        d = json.loads(out[n]["text"])
+        d.pop("pause_scheduler", None)
+        if on:
+            d["pause_scheduler"] = 1
+        out[n]["text"] = json.dumps(d, indent=1, sort_keys=True)
+        return out
+
+    def pause(self, on):
+        self.conf_write(self.paused(self.conf_read(), on))
+
+    def prepare(self):
+        """Going back must not need the internet: the one build package the apps' own set-up fetches goes into the containers now."""
+        for svc in WEB:
+            c = 'cd /home/frappe/frappe-bench && { ./env/bin/python -c "import flit_core" 2>/dev/null || ./env/bin/pip install -q "flit_core>=3.4,<4"; }'
+            if self.run(self.compose + ["exec", "-T", svc, "bash", "-c", c], 300) != 0 and svc != "websocket":
+                raise Stop("GITHUB_NO_ANSWER", "the build package could not be fetched into " + svc)
 
     # ---- the program (untrusted answers)
     def program(self, name, arg=None):
@@ -206,6 +277,9 @@ class Host:
         if shutil.disk_usage(self.root).free < MIN_FREE:
             raise RuntimeError("less than 5 GB free")
         name, images, path = self.dbname(), self.images(), self.root / "dumps" / f"{request}.sql.gz"
+        conf = self.root / "dumps" / f"{request}.conf.json"
+        conf.write_text(json.dumps(self.conf_read()))
+        self.pause(True)                      # from here on no scheduled job writes what going back would lose
         p = self.db("mariadb-dump", "--single-transaction", "--quick", "--routines", "--triggers", name, stdout=subprocess.PIPE)
         last = b""
         with self.limit(p, 1800), gzip.open(path, "wb", 6) as f:
@@ -217,7 +291,7 @@ class Host:
             raise RuntimeError("the dump did not complete")
         os.sync()
         self.check_dump({"db": name, "file": str(path)})     # a bad copy stops the update while nothing has changed yet
-        return {"db": name, "file": str(path), "images": images}
+        return {"db": name, "file": str(path), "images": images, "conf": str(conf)}
 
     def check_dump(self, dump):
         """Read the whole file again BEFORE anything is dropped: a gzip that ends well, of this database, with tables, complete."""
@@ -242,9 +316,9 @@ class Host:
         copy.write_bytes(text)
         return self.run(["bash", str(copy)], 60 * 60, log, {"TRIAL_COMMIT": commit, "TRIAL_HOSTNAME": self.hostname()})
 
-    def start(self, log):
+    def start(self, log, back=False):
         """The normal start after a reboot; it opens the site itself."""
-        if self.as_ubuntu("bash deploy/trial/trial_up.sh --start", log, 1800) != 0:
+        if self.as_ubuntu("bash deploy/trial/trial_up.sh --start", log, 1800, back) != 0:
             raise RuntimeError("the program did not start")
 
     def go_back(self, old, dump, log):
@@ -255,6 +329,7 @@ class Host:
         # Always the whole way, also when nothing seems changed: demo_up.sh can repair with the NEW code before trial_up.sh writes its mark, and
         # bootstrap.sh puts the old commit back on disk when it stops, so "no mark and the old commit" does not prove an untouched program
         half = self.app / "lab_state/update_incomplete"
+        conf = json.loads(pathlib.Path(dump["conf"]).read_text())
         self.check_dump(dump)                 # first of all: when the dump is bad, nothing is stopped or dropped
         must(self.images() == dump["images"], "the containers run another image than before the update")
         must(self.git("-c", "advice.detachedHead=false", "checkout", "-q", "--force", old) is not None, "checkout")
@@ -278,6 +353,7 @@ class Host:
             must(p.wait() == 0, "load the dump")
         for r in ("redis-cache", "redis-queue"):
             must(self.run(c + ["exec", "-T", r, "redis-cli", "FLUSHALL"], 60, log) == 0, "empty " + r)
+        self.conf_write(self.paused(conf, True))      # the old config; no scheduled job runs the failed version's code on the old data
         must(self.run(c + ["start", *WEB], 300, log) == 0, "start")
         for _ in range(90):               # the configurator rewrites apps.txt on a start: let it end first (as lab/snapshot.sh does)
             q = subprocess.run(["docker", "inspect", "-f", "{{.State.Status}}", "frappe_docker-configurator-1"], capture_output=True, timeout=30)
@@ -289,16 +365,16 @@ class Host:
         apps = ["paris_erp"] + [a for a in (re.sub(r"\s", "", x) for x in (self.app / "trial/EXTRA_APPS").read_text().splitlines() if not x.lstrip().startswith("#"))
                                 if re.fullmatch(r"[a-z0-9_]+", a) and a != "paris_erp" and (self.app / "apps" / a / "pyproject.toml").is_file()]
         def code(a):
-            return self.as_ubuntu(f"bash scripts/app_runtime.sh apps/{a} {a}", log, 1800) == 0
+            return self.as_ubuntu(f"bash scripts/app_runtime.sh apps/{a} {a}", log, 1800, back=True) == 0
         # one app's migration needs the others' code: when containers were made new, the first round fails but puts all the code in
         if not all([code(a) for a in apps]):
             must(all([code(a) for a in apps]), "old code of the apps")
-        half.unlink(missing_ok=True)
-        must(self.run(["bash", str(self.app / "deploy/trial/server_setup.sh")], 1800, log, {"TRIAL_HOSTNAME": self.hostname()}) == 0, "server set-up")
-        self.start(log)
-        f = self.app / ".trial_commit"
-        f.write_text(old + "\n")
-        shutil.chown(f, "ubuntu", "ubuntu")
+        self.conf_write(conf)
+        # PARIS_GOING_BACK: apt and the https check may fail without stopping (no internet is a likely reason to be here)
+        must(self.run(["bash", str(self.app / "deploy/trial/server_setup.sh")], 1800, log, {"TRIAL_HOSTNAME": self.hostname(), "PARIS_GOING_BACK": "1"}) == 0, "server set-up")
+        self.ubuntu_file('cat > "$1"', self.app / ".trial_commit", old + "\n")
+        self.ubuntu_file('rm -f "$1"', half)
+        self.start(log, back=True)            # the last step opens the site: open + no mark = going back is complete
 
 
 class Service:
@@ -420,9 +496,15 @@ class Service:
             return self.result(req, commit, "refused", e.code, e.detail)
         except Exception as e:                        # an answer of another shape: never go on, never stay silent
             return self.result(req, commit, "refused", "GITHUB_NO_ANSWER", f"{type(e).__name__} {e}")
+        self.lib_next(False)                          # a stale one from an earlier run
         cur = {"request": req, "commit": commit, "old": old, "log": log, "phase": "dump", "dump": None}
         self.write("current.json", cur)
         self.result(req, commit, "running", "OK")
+        self.h.apt_timers("stop")
+        try:
+            self.h.prepare()
+        except Exception as e:                        # nothing was changed or closed yet
+            return self.done(cur, "refused", getattr(e, "code", "GITHUB_NO_ANSWER"), getattr(e, "detail", "") or f"{type(e).__name__} {e}")
         self.h.close()                                # before the dump: nothing entered after it can be lost
         try:
             cur["dump"] = self.h.dump(req)
@@ -447,12 +529,32 @@ class Service:
             return ""
         return lines[0] if lines else ""
 
+    def lib_next(self, take):
+        """server_setup.sh leaves the new version's service.py beside this one during an update: taken after a good end, dropped otherwise."""
+        new = LIB.with_name("service.py.next")
+        if not new.exists():
+            return
+        try:
+            if take:
+                compile(new.read_text(), "service.py", "exec")    # a file that cannot even be read by Python is never taken
+                os.replace(new, LIB)
+        except (OSError, ValueError, SyntaxError):
+            pass
+        new.unlink(missing_ok=True)
+
     def done(self, cur, state, code, detail=""):
+        self.lib_next(state == "done")
+        if state != "stuck":
+            try:
+                self.h.pause(False)
+            except Exception as e:                    # the site works; its scheduled jobs do not until someone looks
+                detail = f"scheduled jobs still paused: {type(e).__name__} / {detail}"
+        self.h.apt_timers("start")
         self.result(cur["request"], cur["commit"], state, code, detail)
         (self.root / "current.json").unlink(missing_ok=True)
         (self.root / "looked").unlink(missing_ok=True)
-        for d in ("dumps", "logs"):
-            for f in sorted((self.root / d).iterdir(), key=lambda p: p.stat().st_mtime)[:-3]:
+        for d, end in (("dumps", ".sql.gz"), ("dumps", ".conf.json"), ("logs", ".log")):
+            for f in sorted((self.root / d).glob("*" + end), key=lambda p: p.stat().st_mtime)[:-3]:
                 f.unlink()
 
     def untouched(self, cur, code, e):
@@ -464,7 +566,7 @@ class Service:
         self.h.close()
         self.write("current.json", {**cur, "phase": "back"})
         try:
-            with self.h.bootstrap_lock() as free:
+            with self.h.bootstrap_lock(600) as free:      # a bootstrap.sh that was killed may take a moment to end
                 if not free:
                     raise RuntimeError("another bootstrap run is going")
                 self.h.go_back(cur["old"], cur["dump"], cur["log"])
@@ -472,6 +574,9 @@ class Service:
                 raise RuntimeError("the old version did not open")
         except Exception as e:
             return self.stuck(cur, f"{type(e).__name__} {e} / {why}")
+        self.returned(cur, why)
+
+    def returned(self, cur, why):
         with open(self.root / "failed", "a") as f:
             f.write(cur["commit"] + "\n")
         self.done(cur, "returned", "INSTALL_FAILED_RETURNED", why)
@@ -480,13 +585,16 @@ class Service:
         """A run was cut in the middle (power, reboot, time limit). While current.json or stuck exists paris-trial.service does not start the
         program after a reboot (ExecStartPre), so this does it."""
         finished = cur["phase"] == "install" and self.h.installed() == cur["commit"] and not self.h.half()
-        if cur["phase"] == "dump" or finished:
+        back = cur["phase"] == "back" and self.h.is_open() and not self.h.half()       # going back was complete (it opens the site last)
+        if cur["phase"] == "dump" or finished or back:
             try:
                 self.h.start(cur["log"])
             except Exception as e:
                 return self.stuck(cur, f"{type(e).__name__} {e} / start after a cut in phase {cur['phase']}")
             if finished:
                 self.done(cur, "done", "OK")          # it had finished; only the result was not written
+            elif back:
+                self.returned(cur, "the run was cut right after going back")
             else:
                 self.done(cur, "refused", "BACKUP_FAILED", "the run was cut during the backup")
         elif cur["phase"] == "install":
@@ -504,6 +612,7 @@ class Service:
         if stuck.exists():
             mark = self.h.app / ".trial_commit"       # bootstrap.sh writes it only at the end of a good run
             if mark.exists() and mark.stat().st_mtime > stuck.stat().st_mtime and not self.h.half():
+                self.h.pause(False)               # repaired by hand: the scheduled jobs come back too
                 stuck.unlink()
             else:
                 with self.h.bootstrap_lock() as free:
@@ -524,7 +633,7 @@ class Service:
             return                                    # this version of the program has no update page, or another contract
         req, commit = p.get("request"), p.get("commit")
         if isinstance(req, str) and isinstance(commit, str) and ID.fullmatch(req) and SHA.fullmatch(commit):
-            if not (self.root / "used" / req).exists():
+            if not (self.root / "used" / req).exists() and not self.h.packages_busy():      # the server's own updates first; asked again in a minute
                 return self.install(req, commit, p.get("requested_at"))
         self.look()
 

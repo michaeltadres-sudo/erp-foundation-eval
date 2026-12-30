@@ -2,7 +2,7 @@
 
 NOT installed on the trial copy. Installing it there needs مايكل's own yes at that time.
 ## Tests (29 Dec 2026)
-Logic, fakes only: `python3 -m unittest test_service` = 32 pass.
+Logic, fakes only: `python3 -m unittest test_service` = 36 pass.
 Real run in the server thread's own workspace (x86 container, full lab copy with fake data, from ba65007; scripts in real-run/). REAL: containers, database,
 dump, bootstrap.sh, trial_up.sh, go_back(). STUBS: GitHub's answers, apt, systemd, firewall, SSH, Caddy/HTTPS.
 "Same" = tables, sales count and sum, ledger rows, users, password hashes, languages, custom fields, doctypes, program code, apps.txt, login 200.
@@ -32,6 +32,23 @@ NOT TESTED: systemd timer and unit, a real reboot, Caddy, GitHub's real answers,
 | found while testing 7 | containers made new have lost the apps' code: put back in two rounds | PASS: returned, same (361 s) |
 Good install with the final code: PASS (204 s). The final service.py ran the good install, containers-made-new and other-image cases; the other rows ran before the last change (images, two rounds).
 
+## After review 1 of the repo version (30 Dec, third real run, base = paris-update-svc 6165338 + proposed-going-back-flag.diff)
+| point | change | result |
+|---|---|---|
+| 1, 11 scheduler on the restored data, and during the dump | pause_scheduler is set after the site closes and stays until the old code is back (or the update ended) | PASS: watched every second: paused whenever closed, until the old code was in; on again at the end |
+| 2 config files | site_config.json and common_site_config.json are copied at dump time and put back | PASS: a key the bad version added was gone |
+| 3 going back without internet | PARIS_GOING_BACK=1 to server_setup.sh (apt skipped) and trial_up.sh (https check becomes a note): needs the diff. The apps' build package flit_core is fetched into the containers BEFORE anything closes; no internet then = refused | PASS: https and apt cut off right after the failed install -> returned, same (320 s). PASS: package not fetchable -> refused, nothing closed |
+| 4 the service replaces itself | done: service.py.next is taken if Python can read it; otherwise and after going back it is dropped | PASS: replaced after a good install, kept after going back |
+| 5 links in ubuntu's folders | open flag, .trial_commit and the mark are written as ubuntu | runs in every case |
+| 6 automatic server updates | a request waits while dpkg is locked; the two apt timers are stopped for the time of an update (a reboot starts them again) | PASS for the lock; timers are a stub here |
+| 7 cut right after going back | open + no mark = recorded as returned | logic test only |
+| 8 bootstrap.sh by hand in the gap | going back waits up to 10 minutes for the lock | logic only |
+| 10 server name | hidden in `detail`; passed through the environment | logic test |
+| asked: does the time limit reach the children under sudo's pty | yes: all children gone, lock free | PASS |
+Also PASS with this code: good install (187 s); killed mid-install with the containers down -> returned, same (206 s).
+NOT TESTED: systemd, a real reboot, Caddy, GitHub's real answers, Arm, the real download of flit_core, a phone's browser.
+Known: a pause_scheduler that was set by hand before an update is taken off by it.
+
 ## To add
 server_setup.sh, as root (nothing of it uses the ubuntu checkout after this):
     install -d -o root -g root -m 700 /var/lib/paris-update
@@ -40,7 +57,7 @@ server_setup.sh, as root (nothing of it uses the ubuntu checkout after this):
     install -m 644 "$(dirname "$0")/update_service/paris-update.service" "$(dirname "$0")/update_service/paris-update.timer" /etc/systemd/system/
     systemctl daemon-reload && systemctl enable --now paris-update.timer
   In paris-trial.service, before ExecStart (no "-" in front; the update service then starts or goes back by itself):
-    ExecStartPre=+/usr/bin/test ! -e /var/lib/paris-update/current.json -a ! -e /var/lib/paris-update/stuck
+    (two plain ExecStartPre tests, as in the repository)
   Never `systemctl restart` or `stop` paris-update.service there: server_setup.sh runs INSIDE it during an update.
 trial_up.sh, beside host_name: `bench --site frontend set-config paris_trial_update 1`.
 deploy/trial/WHATS_NEW.txt: plain Arabic, updated with each group.

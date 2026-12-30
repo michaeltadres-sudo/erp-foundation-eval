@@ -17,6 +17,7 @@ class Fake(S.Host):
         self.gh_head, self.status, self.silent, self.up, self.busy = NEW, "ahead", False, True, False
         self.runs = {w: [self.r(1)] for w in S.WORKFLOWS}
         self.row = {"request": "r1", "commit": NEW, "requested_at": S.now().isoformat()}
+        self.dpkg, self.jobs, self.timers = False, True, "start"
         self.boot, self.goback, self.dump_ok, self.notes = "good", True, True, "hello"
 
     def r(self, n, conclusion="success", status="completed", sha=NEW, repo=S.REPO):
@@ -39,13 +40,13 @@ class Fake(S.Host):
         (self.told if name == "report" else self.avail).append(arg)
         return {"ok": True}
 
-    def bootstrap_lock(self):
+    def bootstrap_lock(self, wait=0):
         import contextlib
         return contextlib.nullcontext(not self.busy)
 
     def dump(self, req):
         assert not self.is_open(), "dump while open"
-        self.steps.append("dump")
+        self.steps.append("dump"); self.pause(True)
         if not self.dump_ok: raise RuntimeError("full")
         return {"db": "x", "file": "y"}
 
@@ -57,6 +58,13 @@ class Fake(S.Host):
         (self.app / "lab_state/update_incomplete").touch()
         pathlib.Path(log).write_text("x\nSTOP: the update failed\n")
         return 1
+
+    def apt_timers(self, what): self.timers = what
+    def packages_busy(self): return self.dpkg
+    def pause(self, on): self.jobs = not on
+    def prepare(self):
+        assert self.is_open()
+        if self.boot == "nonet": raise S.Stop("GITHUB_NO_ANSWER", "x")
 
     def start(self, log):
         self.steps.append("start")
@@ -75,6 +83,10 @@ class T(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
         self.h = Fake(d.name); self.s = S.Service(self.h)
+
+    def tearDown(self):
+        if self.h.told and self.h.told[-1]["state"] not in ("running", "stuck"): self.assertTrue(self.h.jobs, "scheduled jobs left paused")
+        if self.h.told and self.h.told[-1]["state"] != "running": self.assertEqual(self.h.timers, "start")
 
     def last(self): return (self.h.told[-1]["state"], self.h.told[-1]["code"]) if self.h.told else None
 
@@ -120,7 +132,7 @@ class T(unittest.TestCase):
         self.h.flag.touch(); self.h.row["request"] = "r2"; self.s.tick()          # a reboot opened it, and a new request came
         self.assertFalse(self.h.is_open()); self.assertEqual(self.h.steps.count("boot"), 1)
         (self.h.app / "lab_state/update_incomplete").unlink(); m = self.h.app / ".trial_commit"; m.write_text(OLD); os.utime(m, (time.time() + 5,) * 2)
-        self.h.flag.touch(); self.h.row = None; self.s.tick(); self.assertTrue(self.h.is_open())     # repaired by hand
+        self.h.flag.touch(); self.h.row = None; self.s.tick(); self.assertTrue(self.h.is_open() and self.h.jobs)     # repaired by hand
 
     def crash(self):
         self.h.boot = "crash"
@@ -144,6 +156,26 @@ class T(unittest.TestCase):
     def test_cut_while_going_back(self):
         self.crash(); self.s.write("current.json", {**self.s.read("current.json"), "phase": "back"}); self.s.tick()
         self.assertEqual(self.last(), ("stuck", "INSTALL_FAILED_STUCK")); self.assertFalse(self.h.is_open())
+
+    def test_cut_after_going_back(self):
+        self.crash(); self.s.write("current.json", {**self.s.read("current.json"), "phase": "back"}); self.h.flag.touch(); self.s.tick()
+        self.assertEqual(self.last(), ("returned", "INSTALL_FAILED_RETURNED")); self.assertTrue(self.h.is_open()); self.assertNotIn("back", self.h.steps)
+        self.assertEqual(self.s.failures(NEW), 1)
+
+    def test_no_internet_before_the_start(self): self.h.boot = "nonet"; self.refused("GITHUB_NO_ANSWER"); self.assertEqual(self.h.steps, [])
+    def test_server_updates_first(self):
+        self.h.dpkg = True; self.s.tick(); self.assertEqual(self.h.steps, []); self.h.dpkg = False; self.s.tick(); self.assertEqual(self.last(), ("done", "OK"))
+
+    def test_the_new_service_waits(self):
+        lib = pathlib.Path(self.h.root) / "lib.py"; nxt = lib.with_name("service.py.next"); real, S.LIB = S.LIB, lib; self.addCleanup(setattr, S, "LIB", real)
+        boot = self.h.bootstrap
+        def b(*a): nxt.write_text(self.text); return boot(*a)
+        self.h.bootstrap = b
+        for n, (mode, text, want) in enumerate((("good", "x = 2", "x = 2"), ("good", "x = (", "x = 1"), ("bad", "x = 3", "x = 1"))):
+            with self.subTest(mode + text):
+                lib.write_text("x = 1"); self.text, self.h.boot = text, mode; (self.h.app / ".trial_commit").write_text(OLD)
+                self.h.row = {"request": f"n{n}", "commit": NEW, "requested_at": S.now().isoformat()}; self.s.tick()
+                self.assertEqual(lib.read_text(), want); self.assertFalse(nxt.exists())
 
     def test_result_told_later(self):
         real = self.h.bootstrap
@@ -181,6 +213,7 @@ class T(unittest.TestCase):
 
     def test_detail_is_clean(self):
         c = S.clean("كلمة\n" + "A" * 60 + " x" * 200); self.assertTrue(c.isascii()); self.assertLessEqual(len(c), 200); self.assertNotIn("A" * 41, c); self.assertNotIn("\n", c)
+        self.assertEqual(S.clean("at https://1-2-3-4.sslip.io/login 1.2.3.4 ok"), "at https://(server)/login (server) ok")
 
     def test_run_time_limit_and_umask(self):
         t = time.time(); self.assertEqual(self.h.run(["sleep", "20"], 1), 124); self.assertLess(time.time() - t, 5)
@@ -195,7 +228,7 @@ class Dump(unittest.TestCase):
     def test_dump(self):
         good = "-- Host: localhost    Database: x\n" + "\nCREATE TABLE `t` (a int);" * 120 + "\n-- Dump completed on x\n"
         with tempfile.TemporaryDirectory() as d:
-            h = S.Host(d + "/s", d, d + "/open"); h.dbname = lambda: "x"; h.images = lambda: {"a": "1"}
+            h = S.Host(d + "/s", d, d + "/open"); h.dbname = lambda: "x"; h.images = lambda: {"a": "1"}; h.conf_read = lambda: {}; h.pause = lambda on: None
             for name, text, rc in (("good", good, 0), ("cut", good.replace("-- Dump completed", ""), 0), ("tool failed", good, 1),
                                    ("few tables", good.replace("CREATE TABLE", "x", 60), 0), ("another database", good.replace(": x", ": y"), 0), ("empty", "", 0)):
                 h.db = lambda *a, **k: subprocess.Popen(["sh", "-c", 'printf "%s" "$1"; exit $2', "sh", text, str(rc)], **k)

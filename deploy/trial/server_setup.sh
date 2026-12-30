@@ -15,8 +15,12 @@ export DEBIAN_FRONTEND=noninteractive
 [ "$(uname -m)" = aarch64 ] || say "note: not an Arm server ($(uname -m)); the same steps apply"
 
 say "1 packages"
-apt-get update -q >/dev/null
-apt-get install -yq docker.io docker-compose-v2 caddy git curl jq python3 python3-requests openssl unattended-upgrades netfilter-persistent iptables-persistent >/dev/null
+if [ "${PARIS_GOING_BACK:-}" = 1 ]; then      # D-149: the update service is going back to this version: its packages are here, the internet may not be
+  say "going back: packages left as they are"
+else
+  apt-get update -q >/dev/null
+  apt-get install -yq docker.io docker-compose-v2 caddy git curl jq python3 python3-requests openssl unattended-upgrades netfilter-persistent iptables-persistent >/dev/null
+fi
 systemctl enable --now docker >/dev/null
 id ubuntu >/dev/null 2>&1 && usermod -aG docker ubuntu
 printf '#!/bin/sh\nexec bash /home/ubuntu/paris/deploy/trial/pw_tty.sh\n' > /usr/local/bin/paris-password; chmod 755 /usr/local/bin/paris-password   # he types: ssh -t ubuntu@<IP> paris-password

@@ -141,6 +141,9 @@ out=$(docker ps --format '{{.Ports}}' | grep -E '0\.0\.0\.0:|:::' || true)
 say "the program is now open on https (it was a holding page until here)"
 code=$(curl -s -o /dev/null -w '%{http_code}' -m 20 "https://$TRIAL_HOSTNAME/login")
 say "https://$TRIAL_HOSTNAME/login answers $code"
+if [ "$code" != 200 ] && [ "${PARIS_GOING_BACK:-}" = 1 ] && ping_ok 1; then      # D-149: the program answers here; its https name needs the internet
+  say "NOTE: going back: https was not checked ($code)"; code=200
+fi
 [ "$code" = 200 ] || { say "STOP: the https page does not answer 200 (the Oracle security list must allow 80 and 443)"; exit 1; }
 [ "$MODE" = --deploy ] && rm -f "$HALF"                 # a good update (or build) to the end: no longer half-updated
 say "DONE ($MODE)"
