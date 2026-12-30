@@ -267,7 +267,7 @@ def _upsert(c, as_of):
     key = L.card_key(c["check_id"], c["company"], c["branch"], c["subject"], c["period"])
     row = frappe.db.sql(f"select `name`, `state`, `severity`, `amount`, `quantity` from `tab{CARD}` where `open_key` = %s for update",
                         (L.open_key(c["kind"], key, closed=False),), as_dict=True)
-    figures = {"severity": c["severity"], "amount": c["amount"], "quantity": c["quantity"], "headline": c["headline"][:500],
+    figures = {"severity": c["severity"], "amount": flt(c["amount"]), "quantity": flt(c["quantity"]), "headline": c["headline"][:500],
                "steps": json.dumps(c["steps"], ensure_ascii=False), "evidence": json.dumps(c["evidence"], ensure_ascii=False)[:5000],
                "route": c["route"], "people": json.dumps(c["people"], ensure_ascii=False), "last_seen": as_of, "as_of": as_of, "complete": 1}
     if row:
