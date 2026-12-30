@@ -184,6 +184,7 @@ def _body(OWNER, OW, T, TC):
     receive(WA, [(I1, 1)])
     frappe.db.commit()
     wa_ = frappe.db.count("PARIS WhatsApp Message") if frappe.db.exists("DocType", "PARIS WhatsApp Message") else 0
+    wa_since = frappe.utils.now()
 
     # the switch off: the job does nothing
     runs0 = frappe.db.count("PARIS Team Run")
@@ -451,7 +452,17 @@ def _body(OWNER, OW, T, TC):
         "Administrator", "/api/method/paris_erp.team.morning_preview", {}), "COMPANY_FIGURES"))
     check("a_d036_administrator_cannot_preview_the_morning_message", lambda: refused(lambda: as_user("Administrator", lambda: T.morning_preview()), "OWNER_ONLY"))
     check("the_morning_time_is_checked", lambda: raises(lambda: T.validate_settings(frappe._dict(team_round_time="06:00", team_enabled=0, get_doc_before_save=lambda: None)), "BAD_PAYLOAD"))
-    check("nothing_is_sent", lambda: ((frappe.db.count("PARIS WhatsApp Message") if frappe.db.exists("DocType", "PARIS WhatsApp Message") else 0) == wa_, ""))
+    # D-072 (CI 52665936973): the lab's background jobs from earlier suites may queue their own messages while this script runs, so the whole
+    # count can grow; what is checked is that no message row made since the start carries the team's words (the team writes none at all)
+    def _team_rows():
+        if not frappe.db.exists("DocType", "PARIS WhatsApp Message"):
+            return [], 0
+        new = frappe.get_all("PARIS WhatsApp Message", filters={"creation": [">=", wa_since]}, fields=["name", "message", "owner"], limit_page_length=0)
+        return [r.name for r in new if "فريق" in (r.message or "") or "PARIS Team" in (r.message or "")], new
+    team_rows, new_rows = _team_rows()
+    _info(json.dumps({"whatsapp_rows_made_during_the_script": len(new_rows), "before": wa_,
+                      "starts": sorted({(r.message or "")[:24] for r in new_rows})[:5]}, ensure_ascii=False))
+    check("nothing_is_sent", lambda: (not team_rows, str(team_rows[:5])))
     _info(json.dumps({"cards": frappe.db.count("PARIS Team Card", {"branch": WA})}))
 
 
