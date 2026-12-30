@@ -126,3 +126,11 @@ def test_the_preview_is_the_owners_reads_and_sends_nothing():
     assert '"dead_stock"' in mp and '"stocktake"' in mp                   # level (a): the value lines of F20 are left out
     assert "overview()" in mp and "LEARNING_MANAGERS" in mp               # what he sees on the screen, the learning managers' cards not counted
     assert '@frappe.whitelist(methods=["GET"])\ndef morning_preview(' in PY
+
+
+def test_review_10_a_suppliers_name_never_goes_in_the_message():
+    # the supplier cards' headlines name the supplier; the message carries a fixed line in their place, so the name check never has to fall back
+    t = L()
+    for check in ("PU1", "PU3", "PU4"):
+        m = t.morning_message("PARIS", [dict(_c(1, "High", "purchasing", check), headline="طلب من المورد الفلاني")], [], names=["الفلاني"])
+        assert not m["fallback"] and "الفلاني" not in m["text"] and t.MESSAGE_LINES[check] in m["text"]
