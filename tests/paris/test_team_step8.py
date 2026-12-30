@@ -63,3 +63,35 @@ def test_each_from_its_screens_source():
 def test_the_branch_company_is_checked():
     st2 = _fn(CH, "st2")
     assert 'ctx["companies"]' in st2
+
+
+def test_review_8_pu1_keeps_its_card_near_the_line_and_says_already_out():
+    # #3: an open card stays while the item is short of its lead days plus a week (no close and reopen on one borderline day)
+    t = L()
+
+    def line(avail, vel=7, lead=10):
+        return {"supplier": "A", "available": avail, "velocity": vel, "lead_days": lead, "suggested": 1, "amount": 1, "model": "M", "item_code": "I"}
+    assert "A" not in t.runout_by_supplier([line(12)])
+    assert "A" in t.runout_by_supplier([line(12)], keep={"A"}) and "A" not in t.runout_by_supplier([line(17)], keep={"A"})
+    assert t.runout_text(0) == "فيه صنف خلص خلاص" and "بعد 3 يوم" in t.runout_text(3)          # #4
+
+
+def test_review_8_pu1_reads_the_drafts_and_the_notes():
+    pu1 = _fn(CH, "pu1")
+    assert "AP.open_drafts(" in pu1                       # #1: a supplier with a draft waiting is PU4's, not a second card
+    assert "complete=not notes" in pu1 and "notes=notes" in pu1           # #2: a calculator note means incomplete: closes nothing
+    assert "keep=" in pu1 and '"PU1"' in pu1 and "L.card_key(" in pu1      # #3: open cards keep the margin
+
+
+def test_review_8_st2():
+    t = L()
+    rows = [{"branch": "W", "chain": False, "model": "M1", "item_code": "a", "qty": 5}, {"branch": "W", "chain": False, "model": "M1", "item_code": "b", "qty": 4},
+            {"branch": "W", "chain": False, "model": "M2", "item_code": "c", "qty": 6}]
+    got = t.dead_by_branch(rows)
+    assert got["W"]["top"] == ["M1", "M2"] and got["W"]["items"] == 3              # #10: two variants add up under their model
+    got = t.dead_by_branch(rows, marked={("W", "a"), ("W", "b")})
+    assert got["W"]["items"] == 1 and got["W"]["top"] == ["M2"] and got["W"]["planned"] == 2       # #6: what he already planned is left out
+    assert t.dead_by_branch(rows, marked={("W", "a"), ("W", "b"), ("W", "c")}) == {}
+    st2 = _fn(CH, "st2")
+    assert "chain=False" in st2 and "DS._marks(" in st2 and "DS.L.week_key(" in st2           # #7, #6
+    assert "complete=not skipped" in st2                                                       # #5: a skipped branch closes nothing

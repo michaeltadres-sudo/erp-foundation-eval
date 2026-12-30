@@ -293,7 +293,8 @@ def _body(OWNER, OW, T, TC):
                                                              f"{want9} {got9}"))
     # step 8: both read their screen's own calculator; with the lab's data they must run, cards or not
     for c8 in ("PU1", "ST2"):
-        check(f"{c8.lower()}_runs", lambda c8=c8: (next(x for x in r1["results"] if x["check_id"] == c8)["outcome"] != "failed",
+        # review 8 #10: ran and was installed (not_installed is no pass); complete or not, by the calculator's own notes
+        check(f"{c8.lower()}_runs", lambda c8=c8: (next(x for x in r1["results"] if x["check_id"] == c8)["outcome"] in ("ok", "cards"),
                                                    str(next(x for x in r1["results"] if x["check_id"] == c8))))
     check("the_attendance_check_runs", lambda: (next(x for x in r1["results"] if x["check_id"] == "HR1")["outcome"] != "failed", ""))
     check("a_short_closing_makes_one_high_card", lambda: (len(mine("FI1")) == 1 and mine("FI1")[0].severity == "High", str(mine("FI1"))))
