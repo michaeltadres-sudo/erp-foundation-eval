@@ -106,6 +106,7 @@ ENTRIES = [
     _e("sales_people", "people", None, "doctype", "Sales Person", "البياعين", "", (O,)),
     _e("targets", "people", None, "doctype", "PARIS Sales Target", "التارجت", "تارجت كل بياع في الشهر", (O,)),
     _e("attendance", "people", None, "page", "paris-attendance", "الحضور والورديات", "", (O,)),
+    _e("production", "people", None, "page", "paris-production", "قطع العمال اليومية", "المشرف يسجّل قطع كل عامل، والمدير يوافق", (O,)),      # PIECE-2
     _e("users", "people", None, "doctype", "User", "المستخدمين", "", (O,)),
     _e("permissions", "people", None, "page", "paris-permissions", "الصلاحيات", "مين يقدر يعمل إيه", (O,)),      # D-145 item 7: the phone screen
     # ---- الإعدادات

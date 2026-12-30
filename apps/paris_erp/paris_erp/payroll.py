@@ -280,6 +280,39 @@ def decide_production(name: str, approve, note: str | None = None):
     return {"name": name, "status": doc.status}
 
 
+@frappe.whitelist(methods=["GET"])
+def production_form():
+    """PIECE-2: what the factory's phone screen needs, no money on it. For who may record (the owner, PROD-RECORD): the workers paid by the
+    piece this month and the stages. For who may decide (the owner, PROD-APPROVE): the days waiting, never the ones he recorded, never about
+    himself (the same checks as decide_production)."""
+    from paris_erp import clock
+    from paris_erp.owner import same_user
+
+    user = frappe.session.user
+    if not user or user == "Guest":
+        _refuse("NOT_ALLOWED", _("Sign in first."))
+    _d036(user, _("Pay"))
+    own = _is_owner(user)
+    can_record = own or PR.decide(user, "PROD-RECORD", ACTIONS["PROD-RECORD"]) == "Grant"
+    can_decide = own or PR.decide(user, "PROD-APPROVE", ACTIONS["PROD-APPROVE"]) == "Grant"
+    if not (can_record or can_decide):
+        _refuse("NOT_ALLOWED", _("Recording or approving the pieces of workers: you do not have this right (the owner can give it)."))
+    mon = str(clock.today())[:7]
+    workers, stages = [], []
+    if can_record:
+        emps = frappe.get_all("Employee", filters={"status": "Active"}, fields=["name", "employee_name"], order_by="employee_name asc", limit_page_length=2000)
+        workers = [{"employee": e.name, "employee_name": e.employee_name} for e in emps
+                   if _pay_mode(e.name, mon) == "Piece" and not any(same_user(u, user) for u in _emp_users(e.name))]
+        stages = frappe.get_all("Operation", pluck="name", order_by="name asc", limit_page_length=500)
+    waiting = []
+    if can_decide:
+        rows = frappe.get_all(PROD, filters={"status": "Pending"}, fields=["name", "work_date", "employee", "employee_name", "operation", "item",
+                              "good_qty", "defective_qty", "recorded_by", "note"], order_by="work_date asc, creation asc", limit_page_length=200)
+        waiting = [dict(r) for r in rows if not same_user(r.recorded_by, user) and not any(same_user(u, user) for u in _emp_users(r.employee))]
+    return {"can_record": can_record, "can_decide": can_decide, "month": mon, "workers": workers, "stages": stages, "waiting": waiting,
+            "today": str(clock.today())}
+
+
 def production_permission(doc=None, ptype=None, user=None):
     """has_permission of PARIS Production Log: read by the owner, who records or approves them (PROD-RECORD, PROD-APPROVE) and who reads the pay
     sheet; never a D-036 account; written only through this module."""
