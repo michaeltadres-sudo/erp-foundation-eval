@@ -33,4 +33,28 @@ def test_from_the_margin_screens_report():
     assert 'MG.build(None, "last_week", ' in fi7 and '"item"' in fi7 and 'rep["flagged"]' in fi7
     assert '"O"' in fi7 and 'rep["current"][0]' in fi7                # one card per week, kept as a one-off fact
     assert "margin_pct" not in fi7 and "amount=" not in fi7 and "people=" not in fi7     # a count only: no cost figure on the card
-    assert 'rep["notes"]' in fi7 and "complete=" in fi7                 # uncosted sales: an incomplete week
+    assert 'rep["notes"]' in fi7                                        # review 9 #3: uncosted sales go along as a note
+
+
+def _safe_route(u):
+    # the page's own rule (paris_team.js safeRoute), so every card's link is shown
+    if not isinstance(u, str) or not u.startswith("/") or "//" in u or "\\" in u:
+        return False
+    return u.startswith("/app/") or u.startswith("/desk/") or u.startswith("/paris-")
+
+
+def test_review_9_every_route_passes_the_pages_rule():
+    JS = (APP / "paris_erp/page/paris_team/paris_team.js").read_text(encoding="utf-8")
+    assert 'u.indexOf("/app/") === 0 || u.indexOf("/desk/") === 0 || u.indexOf("/paris-") === 0' in JS      # the rule replicated above
+    block = CH[CH.index("ROUTES = {"):CH.index("}", CH.index("ROUTES = {")) + 1]
+    import ast
+    routes = ast.literal_eval(block.split("=", 1)[1].strip())
+    bad = [k for k, v in routes.items() if not _safe_route(v)]
+    assert not bad, bad
+    assert routes["margin"] == "/app/query-report/Gross Profit"
+
+
+def test_review_9_uncosted_sales_is_a_note_not_an_incomplete_week():
+    fi7 = _fn(CH, "fi7")
+    assert "UNCOSTED_SALES" not in fi7.split("complete=")[1].split(",")[0] if "complete=" in fi7 else True
+    assert 'notes=rep["notes"]' in fi7 and "اسأل باريس" not in fi7 and "تقرير الربح" in fi7
