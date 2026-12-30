@@ -61,12 +61,32 @@ def attendance_window(today):
     return first, end
 
 
-def month_to_close(today):
-    """FI9: last month as YYYY-MM from the 5th of this month on, else None."""
-    if today.day < MONTH_CLOSE_DAY:
-        return None
-    y, m = (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)
+def prev_month(month):
+    y, m = int(month[:4]), int(month[5:7])
+    y, m = (y - 1, 12) if m == 1 else (y, m - 1)
     return f"{y:04d}-{m:02d}"
+
+
+MONTHS_BACK = 12
+
+
+def months_to_close(today, started_on):
+    """FI9 (review 7 #1): every month that should be closed by now, oldest first: last month from the 5th (before the 5th, the month before it),
+    back to the month before the team was switched on (the one due at switch-on), at most 12 months back."""
+    last = prev_month(f"{today.year:04d}-{today.month:02d}")
+    if today.day < MONTH_CLOSE_DAY:
+        last = prev_month(last)
+    first = last
+    for _ in range(MONTHS_BACK - 1):
+        first = prev_month(first)
+    if started_on:
+        since = prev_month(f"{started_on.year:04d}-{started_on.month:02d}")
+        first = max(first, since)
+    out, m = [], last
+    while m >= first:
+        out.append(m)
+        m = prev_month(m)
+    return sorted(out)
 
 
 def sales_drop_severity(net, past):

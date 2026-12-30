@@ -316,6 +316,9 @@ def _close_gone(check_id, res, keys, as_of):
             if stocktake_closes(r):
                 _close(r.name, "الجرد اتقرر، وإنت شفته")
             continue
+        if r.kind == "S" and clean and r.card_key in (res.get("ended") or ()) and r.card_key not in keys:
+            _close(r.name, "خلص الشهر: الكارت كان عن الشهر اللي فات")      # review 7 #2: a month's figure ends with its month
+            continue
         if r.kind == "S" and clean and (outcome == "ok" or r.card_key not in keys):
             _close(r.name, "اتحل: الحساب طلع سليم")
             continue

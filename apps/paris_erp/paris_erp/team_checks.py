@@ -492,16 +492,22 @@ def pu4(ctx):
 def pu2(ctx):
     """PU2: an open supplier price rise (the supplier alerts' own Price Change / Landed Cost rows), one card per alert. Cost: the owner's."""
     rows = frappe.get_all("PARIS Supplier Alert", filters={"status": "Open", "kind": ["in", ["Price Change", "Landed Cost"]], "difference": [">", 0]},
-                          fields=["name", "kind", "supplier", "item_code", "branch", "difference_percent", "qty_impact", "creation"],
+                          fields=["name", "kind", "basis", "supplier", "item_code", "branch", "difference_percent", "qty_impact", "creation"],
                           order_by="creation desc", limit_page_length=500)
     cards = []
     for r in rows:
         co = frappe.db.get_value("Warehouse", r.branch, "company") if r.branch else None
         if co and ctx["companies"] and co not in ctx["companies"]:
             continue
-        what = "سعر الشراء" if r.kind == "Price Change" else "تكلفة الوصول"
-        cards.append(_card("PU2", "S", co, r.branch, r.name, "", "Medium",
-                           f"{what} عند {L.safe_name(r.supplier)} زاد {flt(r.difference_percent, 1)}% في {L.safe_name(r.item_code)}",
+        # review 7 #3: an invoice's charges row has no item, and a price from 0 has no percent: said plainly, never "0 %" or "in ..."
+        if r.basis == "charges" or not r.item_code:
+            head = f"مصاريف فاتورة {L.safe_name(r.supplier)} زادت عن آخر فاتورة"
+        elif r.difference_percent is None or not flt(r.difference_percent):
+            head = f"سعر {L.safe_name(r.item_code)} عند {L.safe_name(r.supplier)} زاد"
+        else:
+            what = "سعر الشراء" if r.kind == "Price Change" else "تكلفة الوصول"
+            head = f"{what} عند {L.safe_name(r.supplier)} زاد {flt(r.difference_percent, 1)}% في {L.safe_name(r.item_code)}"
+        cards.append(_card("PU2", "S", co, r.branch, r.name, "", "Medium", head,
                            ["افتح تنبيه المورد ووافق على السعر الجديد أو كلّم المورد"], "supplier_alert",
                            evidence=[{"doctype": "PARIS Supplier Alert", "name": r.name}], amount=flt(r.qty_impact)))
     return _done(cards, complete=len(rows) < 500)
@@ -517,7 +523,7 @@ def pu3(ctx):
         co = frappe.db.get_value("Warehouse", r.branch, "company") if r.branch else None
         if co and ctx["companies"] and co not in ctx["companies"]:
             continue
-        cards.append(_card("PU3", "S", co, r.branch, r.return_receipt or r.name, "", "Medium",
+        cards.append(_card("PU3", "S", co, r.branch, r.name, "", "Medium",          # review 7 #5: one alert, one card
                            f"مرتجع لـ {L.safe_name(r.supplier)} من يوم {getdate(r.return_date) if r.return_date else '-'} لسه من غير إشعار دائن",
                            ["كلّم المورد يبعت إشعار الخصم", "سجّل الإشعار لما يوصل"], "supplier_alert",
                            evidence=[{"doctype": "PARIS Supplier Alert", "name": r.name}], amount=flt(r.remaining)))
@@ -528,16 +534,15 @@ def fi9(ctx):
     """FI9: from the 5th, last month still not closed (the month close's own lock: our Accounting Period), one card per company."""
     from paris_erp import month_close as MC
 
-    month = L.month_to_close(getdate(ctx["today"]))
-    if not month:
-        return _done([])
-    first = getdate(f"{month}-01")
+    started = ctx.get("started_on")
+    months = L.months_to_close(getdate(ctx["today"]), getdate(started) if started else None)
     cards = []
     for co in ctx["companies"] or []:
-        if MC.is_locked(co, first):
-            continue
-        cards.append(_card("FI9", "S", co, None, co, month, "Medium", f"شهر {month} لسه ما اتقفلش",
-                           ["افتح إقفال الشهر وشوف اللي ناقص", "اقفل الشهر لما كله يخلص"], "month_close"))
+        for month in months:                    # review 7 #1: an older open month keeps its card until it is closed
+            if MC.is_locked(co, getdate(f"{month}-01")):
+                continue
+            cards.append(_card("FI9", "S", co, None, co, month, "Medium", f"شهر {month} لسه ما اتقفلش",
+                               ["افتح إقفال الشهر وشوف اللي ناقص", "اقفل الشهر لما كله يخلص"], "month_close"))
     return _done(cards)
 
 
@@ -547,20 +552,27 @@ def hr1(ctx):
 
     win = L.attendance_window(getdate(ctx["today"]))
     if not win:
-        return _done([])
-    branches = sorted({b for b in frappe.get_all("Employee", filters={"status": "Active", "company": ["in", ctx["companies"] or ["-"]],
-                                                                     "paris_branch": ["is", "set"]}, pluck="paris_branch") if b})
+        return _done([], complete=False)        # review 7 #2: the month's first days say nothing and close nothing
+    # review 7 #4: who is active or left this month, as the sheet counts them; the card's company is its branch's
+    emps = frappe.get_all("Employee", filters={"paris_branch": ["is", "set"]}, fields=["paris_branch", "status", "relieving_date"], limit_page_length=0)
+    branches = sorted({e.paris_branch for e in emps if e.status == "Active" or (e.relieving_date and getdate(e.relieving_date) >= win[0])})
     rates = AT.branch_month_rates(branches, win[0], win[1]) if branches else {}
     month = str(win[0])[:7]
-    cards = []
+    prev = L.prev_month(month)
+    cards, ended = [], set()
     for b, rate in sorted(rates.items()):
+        co = frappe.db.get_value("Warehouse", b, "company")
+        if not co or (ctx["companies"] and co not in ctx["companies"]):
+            continue
+        ended.add(L.card_key("HR1", co, b, b, prev))      # last month's card, if any, ends with its month (not "solved")
         sev = L.attendance_severity(rate)
         if not sev:
             continue
-        co = frappe.db.get_value("Warehouse", b, "company")
         cards.append(_card("HR1", "S", co, b, b, month, sev, f"حضور {_branch_name(b)} الشهر ده {flt(rate, 0):.0f}% بس",
                            ["افتح كشف الحضور وشوف مين غاب", "اتكلم مع مدير الفرع"], "attendance", quantity=flt(rate, 1)))
-    return _done(cards)
+    out = _done(cards)
+    out["ended"] = ended
+    return out
 
 
 CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST3": st3, "ST4": st4, "RI1": ri1, "RI3": ri3, "RI4": ri4, "RI5": ri5,
