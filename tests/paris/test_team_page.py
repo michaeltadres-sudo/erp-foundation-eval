@@ -136,3 +136,16 @@ def test_review_1_fixes():
     assert "overflow-wrap:anywhere" in JS and "white-space:normal" in JS     # 4: long words wrap at 360 px
     assert "MIN_REASON = 5" in JS and "اكتب السبب في كلمتين على الأقل" in JS  # 5: the reason's length checked in his words
     assert "running" in JS[JS.index("async function runNow("):]               # 6: one round per tap
+
+
+def test_step_10_the_morning_preview_on_the_screen():
+    # the owner can read the morning message as it would read now, on his tap only (GET, never on opening), escaped, with "nothing is sent"
+    assert JS.count('"paris_erp.team.morning_preview"') == 1
+    pv = JS[JS.index("async function showMorning("):]
+    pv = pv[:pv.index("\n\t}\n")]
+    assert '"GET"' in pv and "esc(" in pv and "withTimeout(" in pv and "white-space:pre-wrap" in pv
+    assert "معاينة بس" in pv and "مش بتتبعت" in pv
+    load = JS[JS.index("async function load("):]
+    load = load[:load.index("\n\t}\n")]
+    assert "morning_preview" not in load                                    # opening the screen does not build it
+    assert 'data-morning="1"' in JS and '$main.on("click", "[data-morning]"' in JS
