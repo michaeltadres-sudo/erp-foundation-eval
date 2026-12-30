@@ -135,7 +135,8 @@ WorkingDirectory=/home/ubuntu/paris
 ExecStartPre=-/usr/local/sbin/paris-trial-half-check
 # D-149: while an update is under way or stuck, a start after a reboot opens nothing (no "-": the unit fails); the update service then
 # finishes or goes back by itself, and starts the program itself
-ExecStartPre=+/usr/bin/test ! -e /var/lib/paris-update/current.json -a ! -e /var/lib/paris-update/stuck
+ExecStartPre=+/usr/bin/test ! -e /var/lib/paris-update/current.json
+ExecStartPre=+/usr/bin/test ! -e /var/lib/paris-update/stuck
 ExecStart=/usr/bin/bash deploy/trial/trial_up.sh --start
 TimeoutStartSec=1800
 [Install]
@@ -147,7 +148,15 @@ say "8 the update service of the owner's «ركّب التحديث» button (D-1
 # never `systemctl restart` or `stop` paris-update.service here: during an update this script runs INSIDE it
 install -d -o root -g root -m 700 /var/lib/paris-update
 install -d -o root -g root -m 755 /usr/local/lib/paris-update
-install -o root -g root -m 644 "$(dirname "$0")/update_service/service.py" /usr/local/lib/paris-update/service.py
+# review 1 #4: during an update (current.json there) this script runs inside the service: the running, tested service.py stays, so a cut is
+# brought back by the version that started the update; the new one waits beside it as service.py.next, for the service to put in place
+# once the update ended well (the server thread's side: done OK moves service.py.next over service.py)
+if [ -e /var/lib/paris-update/current.json ]; then
+  install -o root -g root -m 644 "$(dirname "$0")/update_service/service.py" /usr/local/lib/paris-update/service.py.next
+  echo "INFO the update service itself is replaced after this update ends well, not during it"
+else
+  install -o root -g root -m 644 "$(dirname "$0")/update_service/service.py" /usr/local/lib/paris-update/service.py
+fi
 install -o root -g root -m 644 "$(dirname "$0")/update_service/paris-update.service" "$(dirname "$0")/update_service/paris-update.timer" /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now paris-update.timer >/dev/null
 
