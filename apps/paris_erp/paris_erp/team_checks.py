@@ -15,7 +15,7 @@ ROUTES = {"transfer": "/app/stock-entry", "damaged": "/app/paris-damaged", "hand
           "daily": "/app/paris-daily-report", "closing": "/app/pos-closing-entry", "cheques": "/app/paris-cheque", "overdue": "/app/query-report/PARIS Overdue Receivables", "obligations": "/paris-obligations",
           "purchase": "/app/purchase-order", "anomaly": "/app/paris-anomaly", "transfers": "/app/paris-transfer-suggestion", "backup": "/app/paris-backup-run", "approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
           "stock": "/app/query-report/Stock Balance", "returns": "/app/paris-daily-report", "sync": "/app/paris-sync-issue",
-          "supplier_alert": "/app/paris-supplier-alert", "attendance": "/paris-attendance", "month_close": "/paris-month-close", "margin": "/ask"}
+          "supplier_alert": "/app/paris-supplier-alert", "attendance": "/paris-attendance", "month_close": "/paris-month-close", "margin": "/app/query-report/Gross Profit"}
 
 
 def _card(check_id, kind, company, branch, subject, period, severity, headline, steps, route, evidence=None, amount=None, quantity=None,
@@ -581,8 +581,8 @@ def fi7(ctx):
     if n:
         week = rep["current"][0]
         cards.append(_card("FI7", "O", None, None, week, "", "Medium", f"{n} صنف هامش ربحهم خسارة أو تحت الحد الأسبوع اللي فات (من {week})",
-                           ["اسأل باريس عن هامش الربح للأسبوع اللي فات وشوف الأصناف دي", "راجع سعر البيع أو تكلفة الشراء"], "margin", quantity=n))
-    return _done(cards, complete="UNCOSTED_SALES" not in rep["notes"], notes=rep["notes"])
+                           ["افتح تقرير الربح الإجمالي للأسبوع اللي فات وشوف الأصناف دي", "راجع سعر البيع أو تكلفة الشراء"], "margin", quantity=n))
+    return _done(cards, notes=rep["notes"])          # review 9 #3: a sale with no cost is common: a note, not an incomplete week
 
 
 def fi9(ctx):
