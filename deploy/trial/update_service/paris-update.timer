@@ -1,0 +1,8 @@
+[Unit]
+Description=Look once a minute for an update the owner asked for
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+[Install]
+WantedBy=timers.target

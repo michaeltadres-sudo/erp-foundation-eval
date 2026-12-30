@@ -133,11 +133,22 @@ User=ubuntu
 EnvironmentFile=/etc/paris-trial.env
 WorkingDirectory=/home/ubuntu/paris
 ExecStartPre=-/usr/local/sbin/paris-trial-half-check
+# D-149: while an update is under way or stuck, a start after a reboot opens nothing (no "-": the unit fails); the update service then
+# finishes or goes back by itself, and starts the program itself
+ExecStartPre=+/usr/bin/test ! -e /var/lib/paris-update/current.json -a ! -e /var/lib/paris-update/stuck
 ExecStart=/usr/bin/bash deploy/trial/trial_up.sh --start
 TimeoutStartSec=1800
 [Install]
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload && systemctl enable paris-trial.service >/dev/null
+
+say "8 the update service of the owner's «ركّب التحديث» button (D-149; root only, outside the checkout)"
+# never `systemctl restart` or `stop` paris-update.service here: during an update this script runs INSIDE it
+install -d -o root -g root -m 700 /var/lib/paris-update
+install -d -o root -g root -m 755 /usr/local/lib/paris-update
+install -o root -g root -m 644 "$(dirname "$0")/update_service/service.py" /usr/local/lib/paris-update/service.py
+install -o root -g root -m 644 "$(dirname "$0")/update_service/paris-update.service" "$(dirname "$0")/update_service/paris-update.timer" /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now paris-update.timer >/dev/null
 
 say "DONE (ports open from outside: 22 80 443)"

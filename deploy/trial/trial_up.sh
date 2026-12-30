@@ -129,6 +129,8 @@ fi
 say "the https name of this server"
 $B bench --site frontend set-config paris_webauthn_origin "https://$TRIAL_HOSTNAME" > /dev/null || { say "STOP: passkey origin"; exit 1; }
 $B bench --site frontend set-config host_name "https://$TRIAL_HOSTNAME" > /dev/null || { say "STOP: host name"; exit 1; }
+# D-149: the owner's «ركّب التحديث» button exists on this trial copy only (never on a real system: no such config there)
+$B bench --site frontend set-config paris_trial_update 1 > /dev/null || { say "STOP: the update button's switch"; exit 1; }
 $COMPOSE restart backend > /dev/null 2>&1
 ping_ok 60 || { say "STOP: the program does not answer after the restart"; exit 1; }
 out=$(docker ps --format '{{.Ports}}' | grep -E '0\.0\.0\.0:|:::' || true)
