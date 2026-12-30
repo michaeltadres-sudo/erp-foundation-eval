@@ -13,10 +13,10 @@ MANAGERS = (
     {"id": "executive", "name_ar": "المدير التنفيذي", "checks": ("EX1", "EX2")},
     {"id": "sales", "name_ar": "مدير المبيعات", "checks": ("SA1", "SA2")},
     {"id": "stock", "name_ar": "مدير المخزن", "checks": ("ST1", "ST3", "ST4", "ST5", "ST6")},
-    {"id": "accounts", "name_ar": "مدير الحسابات", "checks": ("FI1", "FI2", "FI3", "FI4", "FI6")},
-    {"id": "purchasing", "name_ar": "مدير المشتريات", "checks": ("PU4",)},
+    {"id": "accounts", "name_ar": "مدير الحسابات", "checks": ("FI1", "FI2", "FI3", "FI4", "FI6", "FI9")},
+    {"id": "purchasing", "name_ar": "مدير المشتريات", "checks": ("PU2", "PU3", "PU4")},
     {"id": "production", "name_ar": "مدير الإنتاج", "checks": (), "waiting": "مستني نسخة المصنع"},
-    {"id": "staff", "name_ar": "مدير الموظفين", "checks": ()},
+    {"id": "staff", "name_ar": "مدير الموظفين", "checks": ("HR1",)},
     {"id": "customers", "name_ar": "مدير العملاء", "checks": ("CU1",), "learning": True},
     {"id": "marketing", "name_ar": "مدير التسويق", "checks": (), "learning": True},
     {"id": "risk", "name_ar": "مدير المخاطر", "checks": ("RI1", "RI3", "RI4", "RI5")},
@@ -29,7 +29,7 @@ NO_DISMISS = {"ST1", "RI5"}
 CLOSES_ONLY_BY_ITSELF = {"ST1"}
 
 # checks that run once a week (Saturday's round), or whenever he presses «راجع دلوقتي»
-WEEKLY = {"ST3"}
+WEEKLY = {"ST3", "HR1"}
 SATURDAY = 5          # Python's weekday(): Monday is 0
 # an F15 rule whose problem has its own check: once that check is built, RI1 leaves the rule to it (one problem, one card)
 COVERED_BY = {"cash_diff_repeat": "FI1"}          # high_discount stays RI1's (one invoice); only a branch day SA2 raised is left out
@@ -40,6 +40,33 @@ RI1_HIGH = {"price_edited", "after_close"}
 
 SALES_MIN_AVG, SALES_MIN_DAYS, SALES_DROP = 2000, 3, ((40, "High"), (60, "Medium"))
 DISCOUNT_PCT, DISCOUNT_MIN_SALES = 15, 2000
+ATTENDANCE_MIN, ATTENDANCE_MIN_DAYS = 85, 3       # HR1: a branch's attendance this month, read once a week from the 3rd day
+MONTH_CLOSE_DAY = 5                               # FI9: last month still open from the 5th
+
+
+def attendance_severity(rate):
+    """HR1: a branch whose staff came on under 85 % of their scheduled days this month (None = no scheduled day, no card)."""
+    if rate is None:
+        return None
+    return "Medium" if float(rate) < ATTENDANCE_MIN else None
+
+
+def attendance_window(today):
+    """HR1: (first day of the month, yesterday), or None before the month has three past days (a week's first days say nothing)."""
+    import datetime as _dt
+    first = today.replace(day=1)
+    end = today - _dt.timedelta(days=1)
+    if end < first or (end - first).days + 1 < ATTENDANCE_MIN_DAYS:
+        return None
+    return first, end
+
+
+def month_to_close(today):
+    """FI9: last month as YYYY-MM from the 5th of this month on, else None."""
+    if today.day < MONTH_CLOSE_DAY:
+        return None
+    y, m = (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)
+    return f"{y:04d}-{m:02d}"
 
 
 def sales_drop_severity(net, past):

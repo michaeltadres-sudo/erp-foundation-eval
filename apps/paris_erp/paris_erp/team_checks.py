@@ -14,7 +14,8 @@ from paris_erp import team_logic as L
 ROUTES = {"transfer": "/app/stock-entry", "damaged": "/app/paris-damaged", "handover": "/app/paris-cash-handover", "deposit": "/app/paris-deposit",
           "daily": "/app/paris-daily-report", "closing": "/app/pos-closing-entry", "cheques": "/app/paris-cheque", "overdue": "/app/query-report/PARIS Overdue Receivables", "obligations": "/paris-obligations",
           "purchase": "/app/purchase-order", "anomaly": "/app/paris-anomaly", "transfers": "/app/paris-transfer-suggestion", "backup": "/app/paris-backup-run", "approvals": "/app/paris-approvals", "shift": "/app/pos-opening-entry", "stocktake": "/app/paris-stocktake",
-          "stock": "/app/query-report/Stock Balance", "returns": "/app/paris-daily-report", "sync": "/app/paris-sync-issue"}
+          "stock": "/app/query-report/Stock Balance", "returns": "/app/paris-daily-report", "sync": "/app/paris-sync-issue",
+          "supplier_alert": "/app/paris-supplier-alert", "attendance": "/paris-attendance", "month_close": "/paris-month-close"}
 
 
 def _card(check_id, kind, company, branch, subject, period, severity, headline, steps, route, evidence=None, amount=None, quantity=None,
@@ -487,12 +488,88 @@ def pu4(ctx):
     return _done(cards)
 
 
+# ---------------------------------------------------------------- step 7 (design 2.4): purchasing PU2 / PU3, accounts FI9, staff HR1
+def pu2(ctx):
+    """PU2: an open supplier price rise (the supplier alerts' own Price Change / Landed Cost rows), one card per alert. Cost: the owner's."""
+    rows = frappe.get_all("PARIS Supplier Alert", filters={"status": "Open", "kind": ["in", ["Price Change", "Landed Cost"]], "difference": [">", 0]},
+                          fields=["name", "kind", "supplier", "item_code", "branch", "difference_percent", "qty_impact", "creation"],
+                          order_by="creation desc", limit_page_length=500)
+    cards = []
+    for r in rows:
+        co = frappe.db.get_value("Warehouse", r.branch, "company") if r.branch else None
+        if co and ctx["companies"] and co not in ctx["companies"]:
+            continue
+        what = "سعر الشراء" if r.kind == "Price Change" else "تكلفة الوصول"
+        cards.append(_card("PU2", "S", co, r.branch, r.name, "", "Medium",
+                           f"{what} عند {L.safe_name(r.supplier)} زاد {flt(r.difference_percent, 1)}% في {L.safe_name(r.item_code)}",
+                           ["افتح تنبيه المورد ووافق على السعر الجديد أو كلّم المورد"], "supplier_alert",
+                           evidence=[{"doctype": "PARIS Supplier Alert", "name": r.name}], amount=flt(r.qty_impact)))
+    return _done(cards, complete=len(rows) < 500)
+
+
+def pu3(ctx):
+    """PU3: a return to a supplier still waiting for its credit note (the supplier alerts' Awaiting Credit Note rows), one card per return."""
+    rows = frappe.get_all("PARIS Supplier Alert", filters={"status": "Open", "kind": "Awaiting Credit Note"},
+                          fields=["name", "supplier", "branch", "return_receipt", "return_date", "remaining", "age_days"],
+                          order_by="creation desc", limit_page_length=500)
+    cards = []
+    for r in rows:
+        co = frappe.db.get_value("Warehouse", r.branch, "company") if r.branch else None
+        if co and ctx["companies"] and co not in ctx["companies"]:
+            continue
+        cards.append(_card("PU3", "S", co, r.branch, r.return_receipt or r.name, "", "Medium",
+                           f"مرتجع لـ {L.safe_name(r.supplier)} من يوم {getdate(r.return_date) if r.return_date else '-'} لسه من غير إشعار دائن",
+                           ["كلّم المورد يبعت إشعار الخصم", "سجّل الإشعار لما يوصل"], "supplier_alert",
+                           evidence=[{"doctype": "PARIS Supplier Alert", "name": r.name}], amount=flt(r.remaining)))
+    return _done(cards, complete=len(rows) < 500)
+
+
+def fi9(ctx):
+    """FI9: from the 5th, last month still not closed (the month close's own lock: our Accounting Period), one card per company."""
+    from paris_erp import month_close as MC
+
+    month = L.month_to_close(getdate(ctx["today"]))
+    if not month:
+        return _done([])
+    first = getdate(f"{month}-01")
+    cards = []
+    for co in ctx["companies"] or []:
+        if MC.is_locked(co, first):
+            continue
+        cards.append(_card("FI9", "S", co, None, co, month, "Medium", f"شهر {month} لسه ما اتقفلش",
+                           ["افتح إقفال الشهر وشوف اللي ناقص", "اقفل الشهر لما كله يخلص"], "month_close"))
+    return _done(cards)
+
+
+def hr1(ctx):
+    """HR1 (weekly): a branch whose staff came on under 85 % of their scheduled days this month (the attendance sheet's own rate)."""
+    from paris_erp import attendance as AT
+
+    win = L.attendance_window(getdate(ctx["today"]))
+    if not win:
+        return _done([])
+    branches = sorted({b for b in frappe.get_all("Employee", filters={"status": "Active", "company": ["in", ctx["companies"] or ["-"]],
+                                                                     "paris_branch": ["is", "set"]}, pluck="paris_branch") if b})
+    rates = AT.branch_month_rates(branches, win[0], win[1]) if branches else {}
+    month = str(win[0])[:7]
+    cards = []
+    for b, rate in sorted(rates.items()):
+        sev = L.attendance_severity(rate)
+        if not sev:
+            continue
+        co = frappe.db.get_value("Warehouse", b, "company")
+        cards.append(_card("HR1", "S", co, b, b, month, sev, f"حضور {_branch_name(b)} الشهر ده {flt(rate, 0):.0f}% بس",
+                           ["افتح كشف الحضور وشوف مين غاب", "اتكلم مع مدير الفرع"], "attendance", quantity=flt(rate, 1)))
+    return _done(cards)
+
+
 CHECKS = {"EX1": ex1, "EX2": ex2, "ST1": st1, "ST3": st3, "ST4": st4, "RI1": ri1, "RI3": ri3, "RI4": ri4, "RI5": ri5,
           "FI1": fi1, "FI3": fi3, "FI4": fi4, "FI6": fi6, "PU4": pu4, "SA1": sa1, "SA2": sa2,
-          "ST5": st5, "ST6": st6, "FI2": fi2, "CU1": cu1}
+          "ST5": st5, "ST6": st6, "FI2": fi2, "CU1": cu1, "PU2": pu2, "PU3": pu3, "FI9": fi9, "HR1": hr1}
 NEEDS = {"EX1": "paris_erp.approvals", "ST1": "PARIS Stocktake", "RI4": "PARIS Sync Issue", "ST4": "paris_erp.month_close",
          "ST3": "PARIS Transfer Suggestion", "RI1": "PARIS Anomaly", "RI5": "PARIS Backup Run",
-         "FI1": "paris_erp.daily_report", "ST6": "PARIS Damaged Lot", "FI2": "PARIS Cash Handover", "CU1": "PARIS Deposit", "SA1": "paris_erp.daily_report", "SA2": "paris_erp.daily_report", "FI3": "PARIS Cheque", "FI4": "paris_erp.overdue", "FI6": "PARIS Obligation", "PU4": "paris_erp.auto_po"}
+         "FI1": "paris_erp.daily_report", "ST6": "PARIS Damaged Lot", "FI2": "PARIS Cash Handover", "CU1": "PARIS Deposit", "SA1": "paris_erp.daily_report", "SA2": "paris_erp.daily_report", "FI3": "PARIS Cheque", "FI4": "paris_erp.overdue", "FI6": "PARIS Obligation", "PU4": "paris_erp.auto_po",
+         "PU2": "PARIS Supplier Alert", "PU3": "PARIS Supplier Alert", "FI9": "paris_erp.month_close", "HR1": "paris_erp.attendance"}
 
 
 def as_of_dt(ctx):
