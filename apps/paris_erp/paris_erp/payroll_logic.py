@@ -35,8 +35,59 @@ def whole(x):
     return int(x) if x == int(x) else x
 
 
-def net_row(salary, commission_paid, bonuses, penalties, advance):
-    return _r(float(salary or 0) + float(commission_paid or 0) + float(bonuses or 0) - float(penalties or 0) - float(advance or 0))
+def net_row(salary, commission_paid, bonuses, penalties, advance, piece=0):
+    return _r(float(salary or 0) + float(commission_paid or 0) + float(piece or 0) + float(bonuses or 0) - float(penalties or 0) - float(advance or 0))
+
+
+# ---------------------------------------------------------------- PIECE-1: piece pay
+DEFECT_PAY = ("None", "Half", "Full")
+MAX_PIECES = 100000            # one worker, one stage, one day
+
+
+def defect_factor(setting):
+    """A defective piece: not paid (None, also for anything unknown: the careful choice), half, or in full; the owner's setting."""
+    return {"Half": 0.5, "Full": 1.0}.get(str(setting or ""), 0.0)
+
+
+def piece_rate_for(rates, operation, item, mon):
+    """The rate of a stage in a month: the model's own rate when there is one, else the stage's; the latest from_month on or before the month.
+    None when the stage has no rate yet (the sheet pays 0 and flags it)."""
+    def latest(cands):
+        ok = [r for r in cands if str(r["from_month"]) <= mon]
+        return float(max(ok, key=lambda r: str(r["from_month"]))["rate"]) if ok else None
+    own = latest([r for r in rates or [] if r["operation"] == operation and item and r.get("item") == item])
+    return own if own is not None else latest([r for r in rates or [] if r["operation"] == operation and not r.get("item")])
+
+
+def piece_pay(logs, rates, mon, defect_setting):
+    """{employee: {"amount", "good", "defective", "no_rate": [stages]}} of the month's APPROVED production days."""
+    f = defect_factor(defect_setting)
+    out = {}
+    for x in logs or []:
+        e = out.setdefault(x["employee"], {"amount": 0.0, "good": 0.0, "defective": 0.0, "no_rate": []})
+        good, bad = float(x.get("good_qty") or 0), float(x.get("defective_qty") or 0)
+        e["good"] += good
+        e["defective"] += bad
+        rate = piece_rate_for(rates, x["operation"], x.get("item"), mon)
+        if rate is None:
+            if x["operation"] not in e["no_rate"]:
+                e["no_rate"].append(x["operation"])
+            continue
+        e["amount"] = _r(e["amount"] + rate * (good + f * bad))
+    for e in out.values():
+        e["good"], e["defective"] = whole(e["good"]), whole(e["defective"])
+    return out
+
+
+def log_problem(good, defective):
+    """Whole pieces, none negative, at least one, at most MAX_PIECES a day."""
+    try:
+        g, d = float(good), float(defective or 0)
+    except (TypeError, ValueError):
+        return "BAD_PAYLOAD"
+    if g < 0 or d < 0 or g != int(g) or d != int(d) or g + d <= 0 or g + d > MAX_PIECES:
+        return "BAD_PAYLOAD"
+    return None
 
 
 def adjustment_problem(kind, amount, reason):
@@ -50,9 +101,9 @@ def adjustment_problem(kind, amount, reason):
 
 
 AR = {"employee_name": "الموظف", "branch": "الفرع", "salary": "المرتب", "pieces": "قطع مبيعة", "commission_gross": "العمولة",
-      "commission_held": "محجوز للمرتجع", "commission_paid": "العمولة المصروفة", "bonuses": "مكافآت", "penalties": "خصومات",
+      "commission_held": "محجوز للمرتجع", "commission_paid": "العمولة المصروفة", "piece_pay": "أجر القطعة", "bonuses": "مكافآت", "penalties": "خصومات",
       "advance": "قسط السلفة", "net": "الصافي"}
-COLUMNS = ("employee_name", "branch", "salary", "pieces", "commission_gross", "commission_held", "commission_paid", "bonuses", "penalties",
+COLUMNS = ("employee_name", "branch", "salary", "pieces", "commission_gross", "commission_held", "commission_paid", "piece_pay", "bonuses", "penalties",
            "advance", "net")
 
 

@@ -32,7 +32,7 @@ _PREFIX = {
     "CHQ": "cheque", "BNK": "cheque", "REC": "cheque",
     "STK": "stock", "DMG": "stock", "DSA": "stock", "TRS": "stock", "SZC": "stock",
     "APO": "buy", "SUP": "buy", "SHC": "buy", "STM": "buy", "SSC": "buy", "SPK": "buy",
-    "ATT": "staff", "PAY": "staff",
+    "ATT": "staff", "PAY": "staff", "PROD": "staff",
     "RPT": "reports", "RANK": "reports", "MARGIN": "reports", "ANM": "reports", "MSUM": "reports", "APR": "reports",
     "OO": "online", "CAMP": "online", "OVD": "online",
     "MCL": "close", "OBL": "close",
@@ -54,6 +54,7 @@ LABELS = {
     "EXP-VIEW": "يشوف مصروفات الفرع", "EXP-RECORD": "يسجل مصروف", "EXP-APPROVE": "يوافق على مصروف", "EXP-CANCEL": "يلغي مصروف اتسجل",
     "EXP-REPORT": "يشوف تقرير المصروفات الشهري", "EXP-DESK": "يفتح شاشة المصروفات", "EXP-DESK-REPORT": "يفتح تقرير المصروفات الشهري",
     "PAY-VIEW": "يشوف كشف المرتبات", "PAY-ADJ-RECORD": "يسجل مكافأة أو خصم لموظف",
+    "PROD-RECORD": "يسجل قطع العمال في اليوم", "PROD-APPROVE": "يوافق على قطع العمال في اليوم",
     "ADV-VIEW": "يشوف سلف الموظفين", "ADV-REQUEST": "يطلب سلفة", "ADV-APPROVE": "يوافق على سلفة", "ADV-PAY": "يصرف سلفة",
     "ADV-DEDUCT": "يخصم سلفة من المرتب", "ADV-REVERSE": "يرجّع خصم سلفة", "ADV-CANCEL": "يلغي طلب سلفة",
     # الشيكات والبنك

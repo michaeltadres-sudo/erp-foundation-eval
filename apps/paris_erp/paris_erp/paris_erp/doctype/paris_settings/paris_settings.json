@@ -177,6 +177,7 @@
   "receipt_width",
   "expense_no_receipt_below",
   "commission_held_percent",
+  "piece_defect_pay",
   "team_section",
   "team_enabled",
   "team_round_time",
@@ -1433,6 +1434,15 @@
    "default": "15",
    "permlevel": 1,
    "description": "D-146: the share of the commission held back until the season ends (his rule: 15 % now). Owner only, with a new reason, logged before and after."
+  },
+  {
+   "fieldname": "piece_defect_pay",
+   "fieldtype": "Select",
+   "label": "أجر القطعة اللي فيها عيب / Defective piece pay",
+   "options": "None\nHalf\nFull",
+   "default": "None",
+   "permlevel": 1,
+   "description": "PIECE-1: a defective piece is paid not at all, half or in full (the owner's choice; nothing until he chooses). Owner only, with a new reason, logged before and after."
   },
   {
    "fieldname": "team_section",

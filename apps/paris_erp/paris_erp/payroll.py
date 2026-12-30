@@ -21,8 +21,11 @@ from paris_erp import payroll_logic as L
 from paris_erp import permission_rules as PR
 
 RATE, ADJ, DED, ADV, SP = "PARIS Pay Rate", "PARIS Pay Adjustment", "PARIS Advance Deduction", "PARIS Employee Advance", "Sales Person"
+PIECE, PROD = "PARIS Piece Rate", "PARIS Production Log"          # PIECE-1: piece pay
 PATH = "app/paris-payroll"
-ACTIONS = {"PAY-VIEW": ("Accounts Manager",), "PAY-ADJ-RECORD": ("Accounts Manager", B.MANAGER_ROLE)}
+ACTIONS = {"PAY-VIEW": ("Accounts Manager",), "PAY-ADJ-RECORD": ("Accounts Manager", B.MANAGER_ROLE),
+           # PIECE-1: a supervisor records the day's pieces; someone else approves them (the owner chooses per person, D-097)
+           "PROD-RECORD": ("Manufacturing Manager", "Manufacturing User"), "PROD-APPROVE": ("Manufacturing Manager",)}
 
 
 def _refuse(code, msg, exc=frappe.PermissionError):
@@ -97,6 +100,12 @@ def validate_rate(doc, method=None):
     doc.from_month = _month(doc.from_month)
     if flt(doc.monthly_salary) < 0:
         _refuse("BAD_PAYLOAD", _("A salary is 0 or more."), frappe.ValidationError)
+    # PIECE-1: a worker is paid by the month OR by the piece, one or the other: a piece worker carries no monthly salary
+    doc.pay_mode = doc.get("pay_mode") or "Monthly"
+    if doc.pay_mode not in ("Monthly", "Piece"):
+        _refuse("BAD_PAYLOAD", _("The pay is Monthly or Piece."), frappe.ValidationError)
+    if doc.pay_mode == "Piece" and flt(doc.monthly_salary):
+        _refuse("PIECE_HAS_SALARY", _("A worker paid by the piece has no monthly salary: set it to 0."), frappe.ValidationError)
     frappe.db.sql("select `name` from `tabEmployee` where `name` = %s for update", (doc.employee,))      # one salary per month (review 1 #12)
     if frappe.db.sql(f"select `name` from `tab{RATE}` where `employee` = %s and `from_month` = %s and `name` != %s for update",
                      (doc.employee, doc.from_month, doc.name or "")):
@@ -118,6 +127,155 @@ def on_update_rate(doc, method=None):
         # no amount in the log: any System Manager reads it (review 1 #2); the amounts are on the record, read by the owner and the sheet's readers
         audit_log.log("pay_rate_set", RATE, doc.name, reason=ch["reason"],
                       details={"employee": doc.employee, "from_month": doc.from_month, "new": not ch["before"]})
+
+
+# ---------------------------------------------------------------- PIECE-1: the owner's piece rates
+def validate_piece_rate(doc, method=None):
+    from paris_erp import limits
+    from paris_erp import reason as RQ
+
+    if _skip():
+        return
+    if not _is_owner(frappe.session.user):
+        _refuse("OWNER_ONLY", _("Only the owner sets a rate per piece."))
+    from paris_erp.expenses import _owner_session
+
+    _owner_session("change of a rate per piece", step_up=True)
+    doc.from_month = _month(doc.from_month)
+    if flt(doc.rate) < 0:
+        _refuse("BAD_PAYLOAD", _("A rate per piece is 0 or more."), frappe.ValidationError)
+    if not doc.operation or not frappe.db.exists("Operation", doc.operation):
+        _refuse("NOT_FOUND", _("No such stage."), frappe.ValidationError)
+    if doc.item and not frappe.db.exists("Item", doc.item):
+        _refuse("NOT_FOUND", _("No such model."), frappe.ValidationError)
+    # one rate per stage, model and month, held by the database (a unique key: an empty model is written, never NULL)
+    doc.rate_key = f"{doc.operation}|{doc.item or ''}|{doc.from_month}"
+    before = None if doc.is_new() else doc.get_doc_before_save()
+    if before and (before.operation, before.item, before.from_month) != (doc.operation, doc.item, doc.from_month):
+        _refuse("PAY_LOCKED", _("A rate keeps its stage, model and month: set a new one from a new month."), frappe.ValidationError)
+    reason = limits._fresh_reason(doc, "reason", before)
+    if not reason:
+        _refuse("LIMIT_REASON_REQUIRED", _("A change of a rate per piece is logged; write a new reason."), frappe.ValidationError)
+    RQ.check(reason, 10, _("Rate per piece"), PIECE, doc.name)
+    doc.set_by = frappe.session.user
+    doc.flags.paris_rate_change = {"reason": reason, "before": bool(before)}
+
+
+def on_update_piece_rate(doc, method=None):
+    from paris_erp import audit_log
+
+    ch = doc.flags.get("paris_rate_change")
+    if ch:
+        audit_log.log("piece_rate_set", PIECE, doc.name, reason=ch["reason"],
+                      details={"operation": doc.operation, "item": doc.item, "from_month": doc.from_month, "new": not ch["before"]})
+
+
+def _pay_mode(emp, mon):
+    rows = frappe.get_all(RATE, filters={"employee": emp, "from_month": ["<=", mon]}, fields=["pay_mode", "from_month"], order_by="from_month desc",
+                          limit_page_length=1)
+    return (rows[0].pay_mode or "Monthly") if rows else None
+
+
+# ---------------------------------------------------------------- PIECE-1: a day's pieces, recorded and decided
+def validate_production(doc, method=None):
+    if _skip():
+        return
+    if not doc.flags.get("paris_pay_writing"):
+        _refuse("PAY_LOCKED", _("A production day is recorded and decided through the pay screen only."))
+
+
+@frappe.whitelist(methods=["POST"])
+def record_production(employee: str, operation: str, work_date: str, good_qty=None, defective_qty=0, item: str | None = None, note: str | None = None):
+    """A supervisor records one worker's pieces of one day at one stage: never about himself, only for a worker paid by the piece that month,
+    never a future day. Pending until someone else decides it."""
+    from frappe.utils import getdate
+
+    from paris_erp import audit_log
+    from paris_erp import clock
+    from paris_erp.owner import same_user
+
+    user = frappe.session.user
+    if not user or user == "Guest":
+        _refuse("NOT_ALLOWED", _("Sign in first."))
+    _d036(user, _("Pay"))
+    if not _is_owner(user):
+        PR.require("PROD-RECORD", ACTIONS["PROD-RECORD"], _("Recording the pieces of a worker"), user=user)
+    if not isinstance(employee, str) or not frappe.db.exists("Employee", employee):
+        _refuse("NOT_FOUND", _("No such employee."), frappe.ValidationError)
+    if not isinstance(operation, str) or not frappe.db.exists("Operation", operation):
+        _refuse("NOT_FOUND", _("No such stage."), frappe.ValidationError)
+    if item and (not isinstance(item, str) or not frappe.db.exists("Item", item)):
+        _refuse("NOT_FOUND", _("No such model."), frappe.ValidationError)
+    if L.log_problem(good_qty, defective_qty):
+        _refuse("BAD_PAYLOAD", _("Pieces are whole numbers, none below 0, at least one."), frappe.ValidationError)
+    try:
+        day = getdate(work_date)
+    except Exception:  # noqa: BLE001
+        _refuse("BAD_PAYLOAD", _("A day is YYYY-MM-DD."), frappe.ValidationError)
+    if day > getdate(clock.today()):
+        _refuse("FUTURE", _("A day that has not come yet is not recorded."), frappe.ValidationError)
+    if any(same_user(u, user) for u in _emp_users(employee)):
+        _refuse("SELF", _("Nobody records his own pieces."))
+    if _pay_mode(employee, str(day)[:7]) != "Piece":
+        _refuse("NOT_PIECE", _("This worker is not paid by the piece that month (the owner sets it on his pay)."), frappe.ValidationError)
+    doc = frappe.get_doc({"doctype": PROD, "work_date": day, "employee": employee, "operation": operation, "item": item or None,
+                          "good_qty": flt(good_qty), "defective_qty": flt(defective_qty), "status": "Pending", "note": cstr(note).strip()[:500] or None,
+                          "recorded_by": user})
+    doc.flags.paris_pay_writing = True
+    doc.flags.ignore_permissions = True
+    doc.insert()
+    audit_log.log("production_recorded", PROD, doc.name, details={"employee": employee, "operation": operation, "day": str(day)})
+    return {"name": doc.name, "status": doc.status}
+
+
+@frappe.whitelist(methods=["POST"])
+def decide_production(name: str, approve, note: str | None = None):
+    """Someone else approves or rejects a production day: the owner, or PROD-APPROVE; never the one who recorded it, never the worker; once."""
+    from paris_erp import audit_log
+    from paris_erp import reason as RQ
+    from paris_erp.owner import same_user
+
+    ok = _yes_no(approve)
+    user = frappe.session.user
+    _d036(user, _("Pay"))
+    if not _is_owner(user):
+        PR.require("PROD-APPROVE", ACTIONS["PROD-APPROVE"], _("Approving the pieces of a worker"), user=user)
+    row = frappe.db.sql(f"select `name`, `status`, `recorded_by`, `employee` from `tab{PROD}` where `name` = %s for update", (name,), as_dict=True)
+    if not row:
+        _refuse("NOT_FOUND", _("No such production day."), frappe.ValidationError)
+    r = row[0]
+    if r.status != "Pending":
+        _refuse("PAY_LOCKED", _("This one is already decided."), frappe.ValidationError)
+    if same_user(r.recorded_by, user) or any(same_user(u, user) for u in _emp_users(r.employee)):
+        _refuse("SELF", _("Who recorded the pieces, or the worker himself, does not decide them."))
+    if not ok:
+        RQ.check(note, 10, _("Rejecting a production day"), PROD, name)
+    doc = frappe.get_doc(PROD, name)
+    doc.update({"status": "Approved" if ok else "Rejected", "approved_by": user, "decided_on": now_datetime(), "decision_note": cstr(note).strip() or None})
+    doc.flags.paris_pay_writing = True
+    doc.flags.ignore_permissions = True
+    doc.save()
+    audit_log.log("production_decided", PROD, name, reason=cstr(note).strip() or None, details={"status": doc.status, "employee": doc.employee})
+    return {"name": name, "status": doc.status}
+
+
+def production_permission(doc=None, ptype=None, user=None):
+    """has_permission of PARIS Production Log: read by the owner, who records or approves them (PROD-RECORD, PROD-APPROVE) and who reads the pay
+    sheet; never a D-036 account; written only through this module."""
+    from paris_erp import blind
+
+    user = user or frappe.session.user
+    if _is_owner(user):
+        return True
+    if not user or user == "Guest" or blind.owner_only_figures(user):
+        return False
+    return ptype in ("read", "report", "print", "export") and (any(PR.decide(user, a, ACTIONS[a]) == "Grant" for a in ("PROD-RECORD", "PROD-APPROVE"))
+                                                                or _can_view(user))
+
+
+def production_query(user=None):
+    user = user or frappe.session.user
+    return "" if production_permission(None, "read", user) else "1=0"
 
 
 def on_trash_locked(doc, method=None):
@@ -306,11 +464,19 @@ def monthly_sheet(month: str):
         for d in frappe.db.sql(f"""select employee, sum(amount) as amount from `tab{DED}` where status = 'Active' and month between %s and %s
                                    group by employee""", (start, end), as_dict=True):
             adv[d.employee] = flt(d.amount)
-    emps = set(pieces) | set(adj) | set(adv) | {e for e, rs in rates.items() if L.salary_for(rs, mon) > 0}
+    # PIECE-1: the approved production days of the month at the rate of that month; a defective piece as the owner set it
+    piece = {}
+    if frappe.db.table_exists(PROD):
+        logs = frappe.get_all(PROD, filters={"status": "Approved", "work_date": ["between", [start, end]]},
+                              fields=["employee", "operation", "item", "good_qty", "defective_qty"], limit_page_length=0)
+        prow = frappe.db.sql("select `value` from `tabSingles` where `doctype` = 'PARIS Settings' and `field` = 'piece_defect_pay'")
+        piece = L.piece_pay([dict(x) for x in logs], [dict(x) for x in frappe.get_all(PIECE, fields=["operation", "item", "rate", "from_month"], limit_page_length=0)],
+                            mon, prow[0][0] if prow else "None")
+    emps = set(pieces) | set(adj) | set(adv) | set(piece) | {e for e, rs in rates.items() if L.salary_for(rs, mon) > 0}
     info = {e.name: e for e in frappe.get_all("Employee", filters={"name": ["in", list(emps) or [""]]}, fields=["name", "employee_name", "status", "relieving_date"])}
     # who left before the month starts is off the sheet unless the month still pays him something (review 1 #11)
     gone = {e for e, x in info.items() if x.status != "Active" and x.relieving_date and str(x.relieving_date) < start}
-    emps = {e for e in emps if e not in gone or e in pieces or e in adj or e in adv}
+    emps = {e for e in emps if e not in gone or e in pieces or e in adj or e in adv or e in piece}
     # review 2 #2: who left before the month (or is marked Left with no date) gets no salary for it, even when a return or an advance
     # keeps him on the sheet; a leaver in the month is flagged for the owner (no pro-rating: his decision)
     left = gone | {e for e, x in info.items() if x.status == "Left" and not x.relieving_date}
@@ -321,16 +487,18 @@ def monthly_sheet(month: str):
         c = L.held_split(comm.get(e, 0.0), held)
         sal = 0.0 if e in left else L.salary_for(rates.get(e, []), mon)
         b, p = (adj.get(e) or {}).get("Bonus", 0.0), (adj.get(e) or {}).get("Penalty", 0.0)
+        pc = piece.get(e) or {"amount": 0.0, "good": 0, "defective": 0, "no_rate": []}
         rows.append({"employee": e, "employee_name": names.get(e) or e, "branch": _emp_branch(e), "salary": sal, "pieces": L.whole(pieces.get(e, 0.0)),
                      "commission_gross": c["gross"], "commission_held": c["held"], "commission_paid": c["paid"], "bonuses": b, "penalties": p,
-                     "advance": adv.get(e, 0.0), "net": L.net_row(sal, c["paid"], b, p, adv.get(e, 0.0)), "no_commission_rule": e in emp_norule,
+                     "piece_pay": pc["amount"], "pieces_made": pc["good"], "pieces_defective": pc["defective"], "piece_no_rate": pc["no_rate"],
+                     "advance": adv.get(e, 0.0), "net": L.net_row(sal, c["paid"], b, p, adv.get(e, 0.0), piece=pc["amount"]), "no_commission_rule": e in emp_norule,
                      "left": e in left, "leaves_this_month": e in leaving})
     for name, s in sorted(sp_only.items()):
         c = L.held_split(s["due"], held)
         rows.append({"employee": None, "employee_name": s["name"], "branch": s["branch"], "salary": 0.0, "pieces": L.whole(s["pieces"]), "commission_gross": c["gross"],
-                     "commission_held": c["held"], "commission_paid": c["paid"], "bonuses": 0.0, "penalties": 0.0, "advance": 0.0,
+                     "commission_held": c["held"], "commission_paid": c["paid"], "bonuses": 0.0, "penalties": 0.0, "advance": 0.0, "piece_pay": 0.0,
                      "net": c["paid"], "note": "salesperson with no employee record", "no_commission_rule": s["no_rule"]})
-    totals = {k: round(sum(flt(r[k]) for r in rows), 2) for k in ("salary", "commission_gross", "commission_held", "commission_paid", "bonuses", "penalties", "advance", "net")}
+    totals = {k: round(sum(flt(r[k]) for r in rows), 2) for k in ("salary", "commission_gross", "commission_held", "commission_paid", "piece_pay", "bonuses", "penalties", "advance", "net")}
     return {"month": mon, "rows": rows, "totals": totals, "labels": L.AR, "commission_held_percent": held}
 
 
@@ -351,13 +519,13 @@ def refuse_request(user, path, fd):
     fd = fd or {}
     path = cstr(path)
     named = blind._doctypes_named(fd) | {blind._doctype_of(path, fd)}
-    if fd.get("parent") in (RATE, ADJ):
+    if fd.get("parent") in (RATE, ADJ, PIECE, PROD):
         named.add(fd.get("parent"))
     try:
         method = cstr(blind.method_of(path, fd))
     except Exception:  # noqa: BLE001
         method = ""
-    if named & {RATE, ADJ} or method.startswith("paris_erp.payroll.") or path.strip("/") in (PATH, "desk/paris-payroll"):
+    if named & {RATE, ADJ, PIECE, PROD} or method.startswith("paris_erp.payroll.") or path.strip("/") in (PATH, "desk/paris-payroll"):
         frappe.local.message_log = []
         _refuse("COMPANY_FIGURES", _("Salaries, bonuses and penalties (personal data) are for the owner and the accountants only (D-036)."))
     return None

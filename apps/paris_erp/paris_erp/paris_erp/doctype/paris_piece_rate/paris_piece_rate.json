@@ -1,0 +1,94 @@
+{
+ "actions": [],
+ "creation": "2026-12-30 05:00:00.000000",
+ "modified": "2026-12-30 05:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "operation",
+  "item",
+  "rate",
+  "from_month",
+  "reason",
+  "set_by",
+  "rate_key"
+ ],
+ "fields": [
+  {
+   "fieldname": "operation",
+   "fieldtype": "Link",
+   "label": "المرحلة",
+   "options": "Operation",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "item",
+   "fieldtype": "Link",
+   "label": "الموديل (لو السعر لموديل واحد)",
+   "options": "Item",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "rate",
+   "fieldtype": "Currency",
+   "label": "سعر القطعة",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "from_month",
+   "fieldtype": "Data",
+   "label": "من شهر (سنة-شهر)",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "السبب",
+   "reqd": 1
+  },
+  {
+   "fieldname": "set_by",
+   "fieldtype": "Link",
+   "label": "اتحط بواسطة",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rate_key",
+   "fieldtype": "Data",
+   "label": "مفتاح",
+   "read_only": 1,
+   "hidden": 1,
+   "unique": 1
+  }
+ ],
+ "links": [],
+ "module": "PARIS ERP",
+ "name": "PARIS Piece Rate",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0,
+ "autoname": "hash",
+ "naming_rule": "Random",
+ "description": "PIECE-1: the rate per piece of a stage (an Operation), for one model or every model, from a month on. Only the designated owner sets it (paris_erp.payroll); never deleted; read like a salary.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1
+  }
+ ]
+}
