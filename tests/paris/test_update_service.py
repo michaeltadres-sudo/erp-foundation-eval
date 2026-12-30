@@ -21,7 +21,9 @@ def test_the_setup_installs_it_root_only_and_the_reboot_guard():
     assert 'update_service/service.py" /usr/local/lib/paris-update/service.py' in s and "enable --now paris-update.timer" in s
     unit = s[s.index("cat > /etc/systemd/system/paris-trial.service"):]
     unit = unit[:unit.index("UNIT\n", 60)]
-    assert "ExecStartPre=+/usr/bin/test ! -e /var/lib/paris-update/current.json -a ! -e /var/lib/paris-update/stuck" in unit
+    # review 1 #9: two plain tests (more than four arguments to test is unspecified in POSIX)
+    assert "ExecStartPre=+/usr/bin/test ! -e /var/lib/paris-update/current.json" in unit and "ExecStartPre=+/usr/bin/test ! -e /var/lib/paris-update/stuck" in unit
+    assert " -a " not in unit
     assert unit.index("paris-update/current.json") < unit.index("ExecStart=/usr/bin/bash")
     assert "systemctl restart paris-update" not in s and "systemctl stop paris-update" not in s
     u = (SVC / "paris-update.service").read_text(encoding="utf-8")
@@ -33,3 +35,11 @@ def test_the_switch_is_on_the_trial_copy_only():
     assert "set-config paris_trial_update 1" in t
     for p in (ROOT / "apps").rglob("*.py"):
         assert "set-config paris_trial_update" not in p.read_text(encoding="utf-8", errors="ignore")
+
+
+def test_review1_a_new_version_does_not_replace_the_service_mid_update():
+    """review 1 #4: during an update (current.json there) the setup keeps the running, tested service.py and leaves the new one beside it
+    (service.py.next) for the service to put in place once the update ended well."""
+    s = (ROOT / "deploy/trial/server_setup.sh").read_text(encoding="utf-8")
+    i = s.rindex('update_service/service.py" /usr/local/lib/paris-update/service.py')
+    assert "[ -e /var/lib/paris-update/current.json ]" in s[i - 900:i] and "/usr/local/lib/paris-update/service.py.next" in s[i - 900:i]
