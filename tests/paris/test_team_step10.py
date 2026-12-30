@@ -98,5 +98,5 @@ def test_the_preview_is_the_owners_reads_and_sends_nothing():
     assert "_owner_only()" in mp and "L.morning_message(" in mp and "MS.build(" in mp
     assert "insert" not in mp and "_insert(" not in mp and "enqueue" not in mp and "set_value" not in mp
     assert '"dead_stock"' in mp and '"stocktake"' in mp                   # level (a): the value lines of F20 are left out
-    assert "_visible(" in mp and "LEARNING_MANAGERS" in mp               # what he sees on the screen, the learning managers' cards not counted
+    assert "overview()" in mp and "LEARNING_MANAGERS" in mp               # what he sees on the screen, the learning managers' cards not counted
     assert '@frappe.whitelist(methods=["GET"])\ndef morning_preview(' in PY

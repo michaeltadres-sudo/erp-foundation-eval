@@ -437,6 +437,17 @@ def _body(OWNER, OW, T, TC):
     check("the_owner_passes_the_route", lambda: (T.refuse_request(OWNER, "/api/method/paris_erp.team.overview", {}) is None, ""))
     check("a_d036_system_manager_cannot_overview", lambda: refused(lambda: as_user("Administrator", lambda: T.overview()), "OWNER_ONLY"))
     # D-072 (CI 52635514593): the old fake set a "get" key, but a _dict answers .get with dict.get, so 06:00 never reached the check
+    # step 10: the morning message preview: the owner's, reads only, queues and sends nothing
+    wa_before = frappe.db.count("PARIS WhatsApp Message") if frappe.db.exists("DocType", "PARIS WhatsApp Message") else 0
+    pv = as_user(OWNER, lambda: T.morning_preview())
+    wa_after = frappe.db.count("PARIS WhatsApp Message") if frappe.db.exists("DocType", "PARIS WhatsApp Message") else 0
+    check("the_morning_preview_is_text_under_1000_and_queues_nothing", lambda: (pv["queued"] is False and 0 < len(pv["text"]) < 1000
+                                                                                and wa_before == wa_after, f"{len(pv['text'])} {wa_before} {wa_after} {pv['push']}"))
+    check("the_morning_preview_counts_his_cards", lambda: (pv["fallback"] or pv["shown"] + pv["rest"] == as_user(OWNER, lambda: T.overview())["needs_you"],
+                                                           f"{pv['shown']} {pv['rest']}"))
+    for who in ("sysmgr", "mgr", "cashier"):
+        check(f"{who}_cannot_preview_the_morning_message", lambda who=who: refused(lambda: as_user(U[who], lambda: T.morning_preview())))
+    check("a_d036_administrator_cannot_preview_the_morning_message", lambda: refused(lambda: as_user("Administrator", lambda: T.morning_preview()), "OWNER_ONLY"))
     check("the_morning_time_is_checked", lambda: raises(lambda: T.validate_settings(frappe._dict(team_round_time="06:00", team_enabled=0, get_doc_before_save=lambda: None)), "BAD_PAYLOAD"))
     check("nothing_is_sent", lambda: ((frappe.db.count("PARIS WhatsApp Message") if frappe.db.exists("DocType", "PARIS WhatsApp Message") else 0) == wa_, ""))
     _info(json.dumps({"cards": frappe.db.count("PARIS Team Card", {"branch": WA})}))
