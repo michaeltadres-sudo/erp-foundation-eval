@@ -59,3 +59,20 @@ def test_the_server_rules():
     py = (APP / "payroll.py").read_text(encoding="utf-8")
     rr = py[py.index("def refuse_request("):]
     assert "paris_erp.manufacturing" in rr[:1500]                         # D-036 at the route too
+
+
+def test_review1_the_draft_is_checked_like_erpnext_would_at_submit():
+    """review 1 #1: a fraction of a material counted in whole pieces is refused at the draft (ERPNext refuses it only at submit); #5 #6: no
+    infinite or huge quantity, a quantity of 0 refused (never read as 1), a capped list of stages, the company's own currency."""
+    L = _logic()
+    assert L.materials_problem([{"item_code": "F", "qty": float("inf")}]) == "BAD_PAYLOAD"
+    assert L.materials_problem([{"item_code": "F", "qty": 1e7}]) == "BAD_PAYLOAD"
+    s = (APP / "manufacturing.py").read_text(encoding="utf-8")
+    d = s[s.index("def draft_bom("):]
+    assert "must_be_whole_number" in d and "flt(quantity) or 1" not in d and "L.MAX_LINES" in d and "default_currency" in d and "isfinite" in d
+
+
+def test_ci_has_the_fiscal_years_around_today():
+    """From 1 Jan 2027 a posting of today needs the year's fiscal year: the test company's setup makes last, this and next year besides 2026."""
+    sh = (ROOT / "scripts/erpnext_setup.sh").read_text(encoding="utf-8")
+    assert "TZ=Africa/Cairo date +%Y" in sh and "'doctype': 'Fiscal Year'" in sh and '$((Y - 1)) "$Y" $((Y + 1))' in sh

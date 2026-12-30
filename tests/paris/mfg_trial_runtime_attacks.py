@@ -95,9 +95,9 @@ def make_warehouse(key):
     return w.name
 
 
-def make_item(key, group, stock=1):
+def make_item(key, group, stock=1, uom="Nos"):
     code = f"TEST-MFG-{key}-{TAG}"
-    frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": f"TEST MFG {key}", "item_group": group, "stock_uom": "Nos",
+    frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": f"TEST MFG {key}", "item_group": group, "stock_uom": uom,
                     "is_stock_item": stock}).insert(ignore_permissions=True)
     return code
 
@@ -140,13 +140,19 @@ def _run():
     from paris_erp import payroll as PY
     frappe.set_user("Administrator")
     AC._stepup_needed = lambda: False          # the owner's step-up code is entered
-    U = {"mfg": make_user("mfg", ["Manufacturing User"]), "boss": make_user("boss", ["Manufacturing Manager"]), "sysmgr": make_user("sys", ["System Manager"])}
+    U = {"mfg": make_user("mfg", ["Manufacturing User"]), "stock": make_user("stk", ["Stock User"]), "boss": make_user("boss", ["Manufacturing Manager"]), "sysmgr": make_user("sys", ["System Manager"]),
+         "owner2": make_user("own", ["System Manager"])}
     OWNER = OW.owner_account() or "Administrator"
     parent = frappe.get_all("Item Group", filters={"is_group": 1}, pluck="name", order_by="lft asc", limit=1)[0]
     g = frappe.get_doc({"doctype": "Item Group", "item_group_name": f"TEST MFG {TAG}", "parent_item_group": parent, "is_group": 0})
     g.insert(ignore_permissions=True)
     STORE, WIP, FG = make_warehouse("STORE"), make_warehouse("WIP"), make_warehouse("FG")
-    FABRIC, THREAD, MODEL = make_item("FABRIC", g.name), make_item("THREAD", g.name), make_item("DRESS", g.name)
+    # review 1 #1: fabric is bought by the metre (a fraction of a metre per piece); "Nos" takes whole numbers only
+    if not frappe.db.exists("UOM", "Meter"):
+        frappe.get_doc({"doctype": "UOM", "uom_name": "Meter", "must_be_whole_number": 0}).insert(ignore_permissions=True)
+    frappe.db.set_value("UOM", "Meter", "must_be_whole_number", 0)
+    FABRIC, THREAD, MODEL = make_item("FABRIC", g.name, uom="Meter"), make_item("THREAD", g.name), make_item("DRESS", g.name)
+    LACE = make_item("LACE", g.name)        # counted in whole pieces
     OPS = {k: make_operation(k) for k in ("CUT", "SEW", "IRON", "PRESS")}
     receive(STORE, [(FABRIC, 100, 40), (THREAD, 50, 3)])
     comp = frappe.get_doc("Company", COMPANY)
@@ -172,9 +178,21 @@ def _run():
 
     check("a_manufacturing_manager_does_not_draft_the_cost", lambda: refused(lambda: draft(U["boss"]), "OWNER_ONLY"))
     check("a_system_manager_does_not_draft_the_cost", lambda: refused(lambda: draft(U["sysmgr"])))
-    if OW.owner_account() and OW.owner_account() != "Administrator":
+    # review 1 #4: D-036 with a designated owner (CI has none: one is named for these checks only, restored at once)
+    orig_owner = OW.owner_account
+    OW.owner_account = lambda: U["owner2"]
+    try:
+        check("d036_administrator_does_not_draft_the_cost", lambda: refused(lambda: draft("Administrator"), "COMPANY_FIGURES"))
+        check("d036_a_system_manager_does_not_draft_the_cost", lambda: refused(lambda: draft(U["sysmgr"]), "COMPANY_FIGURES"))
         check("d036_administrator_refused_at_the_route", lambda: refused(lambda: PY.refuse_request("Administrator", "/api/method/paris_erp.manufacturing.draft_bom", {}),
                                                                          "COMPANY_FIGURES"))
+    finally:
+        OW.owner_account = orig_owner
+    frappe.db.rollback()
+    check("a_fraction_of_a_whole_piece_is_refused", lambda: raises(lambda: as_user(OWNER, lambda: MF.draft_bom(MODEL, json.dumps(mats + [{"item_code": LACE, "qty": 0.5}]),
+                                                                                                             json.dumps(stages), 1, None, COMPANY)), "BAD_PAYLOAD"))
+    check("a_quantity_of_zero_is_refused", lambda: raises(lambda: as_user(OWNER, lambda: MF.draft_bom(MODEL, json.dumps(mats), json.dumps(stages), 0, None, COMPANY)), "BAD_PAYLOAD"))
+    frappe.db.rollback()
     check("a_stage_with_no_rate_is_refused", lambda: raises(lambda: draft(OWNER, stages + [OPS["PRESS"]]), "NO_RATE"))
     frappe.db.rollback()
     D = draft(OWNER)
@@ -187,7 +205,6 @@ def _run():
     # the owner looks at it and submits it in ERPNext; then a Work Order of 10 pieces
     as_user(OWNER, lambda: frappe.get_doc("BOM", D["bom"]).submit())
     frappe.db.commit()
-    wo = None
 
     def make_wo():
         w = frappe.get_doc({"doctype": "Work Order", "production_item": MODEL, "bom_no": D["bom"], "qty": 10, "company": COMPANY, "wip_warehouse": WIP,
@@ -195,9 +212,10 @@ def _run():
         w.insert()
         w.submit()
         return w.name
-    ok_wo = check("a_work_order_of_ten_pieces", lambda: (bool(as_user(OWNER, make_wo)), ""))
+    made = []
+    ok_wo = check("a_work_order_of_ten_pieces", lambda: (bool(made.append(as_user(OWNER, make_wo)) or made[0]), ""))
     if ok_wo:
-        wo = frappe.get_all("Work Order", filters={"production_item": MODEL, "docstatus": 1}, pluck="name", limit=1)[0]
+        wo = made[0]
         frappe.db.commit()
 
         def entry(purpose):
@@ -218,6 +236,14 @@ def _run():
                 fg = bin_of(MODEL, FG)
                 check("the_pieces_are_in_stock_at_materials_and_labour", lambda: (fg.actual_qty == 10 and abs(flt(fg.valuation_rate) - 111.5) < 0.01, str(fg)))
                 check("nothing_is_left_in_work_in_progress", lambda: (bin_of(FABRIC, WIP).actual_qty == 0 and bin_of(THREAD, WIP).actual_qty == 0, ""))
+                ste = frappe.get_all("Stock Entry", filters={"work_order": wo, "purpose": "Manufacture", "docstatus": 1}, pluck="name", limit=1)
+                for who in ("stock", "mfg"):
+                    try:
+                        x = as_user(U[who], lambda: frappe.client.get("Stock Entry", ste[0]))
+                        _info(f"{who}_reads_the_manufacture_entry labour_line={'shown' if flt(x.get('total_additional_costs')) else 'hidden'} "
+                              f"piece_cost={'shown' if any(flt(i.get('valuation_rate')) for i in x.get('items') or []) else 'hidden'}")
+                    except Exception as e:  # noqa: BLE001
+                        _info(f"{who}_reads_the_manufacture_entry refused {type(e).__name__}")
                 check("the_work_order_is_done", lambda: (frappe.db.get_value("Work Order", wo, "status") == "Completed", frappe.db.get_value("Work Order", wo, "status")))
     # facts for the owner (no decision here): what a Manufacturing User reads on a BOM
     for who in ("mfg", "boss"):
