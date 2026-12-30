@@ -163,7 +163,8 @@ def _run():
     check("one_rate_per_stage_model_and_month", lambda: raises(lambda: prate(OWNER, OPS["sew"], 5), "DUPLICATE"))
     frappe.db.rollback()
     check("a_rate_is_never_deleted", lambda: raises(lambda: frappe.get_doc("PARIS Piece Rate", R1).run_method("on_trash"), "PAY_LOCKED"))
-    check("a_rate_is_never_deleted_by_the_desk", lambda: raises(lambda: as_user(OWNER, lambda: frappe.delete_doc("PARIS Piece Rate", R1))))
+    check("a_rate_is_never_deleted_by_the_desk", lambda: (raises(lambda: as_user(OWNER, lambda: frappe.delete_doc("PARIS Piece Rate", R1)))[0]
+                                                          and bool(frappe.db.exists("PARIS Piece Rate", R1)), "refused and still there"))
     frappe.db.rollback()
 
     def edit_rate(user, name, **kw):

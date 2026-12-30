@@ -157,7 +157,8 @@ def test_review1_piece_pay_only_in_a_piece_month():
 def test_review1_one_day_is_recorded_once():
     """#5: the same worker, day, stage and model is recorded once (a pending or approved one stops a second), serialised on the worker's row."""
     r = _fn("record_production")
-    assert "DUPLICATE" in r and "`tabEmployee`" in r and "for update" in r and '["in", ["Pending", "Approved"]]' in r
+    # D-072 (review 2 #1): the check became a locking read in SQL, so the status list is written there
+    assert "DUPLICATE" in r and "`tabEmployee`" in r and "for update" in r and "`status` in ('Pending', 'Approved')" in r
 
 
 def test_review1_no_empty_or_old_day():
@@ -184,3 +185,14 @@ def test_review1_the_sheet_shows_the_piece_pay():
     assert "SEW، IRON" in body or "SEW, IRON" in body
     js = (APP / "paris_erp/page/paris_payroll/paris_payroll.js").read_text(encoding="utf-8")
     assert '"piece_pay"' in js and "piece_no_rate" in js and "piece_mode_mismatch" in js and "pieces_made" in js
+
+
+def test_review2_a_second_day_is_seen_under_the_lock_and_an_old_day_is_not_approved():
+    """review 2 #1: the duplicate check is a locking read (a plain read keeps the request's old snapshot); #2: an old pending day is not approved;
+    #4: the CSV says why a piece day pays nothing in a salary month."""
+    r = _fn("record_production")
+    assert "ifnull(`item`, '') = %s" in r and r.count("for update") >= 2 and "frappe.get_all(PROD" not in r
+    d = _fn("decide_production")
+    assert "TOO_OLD" in d and "L.oldest_day(" in d
+    L = _logic()
+    assert "piece_mode_mismatch" in L.COLUMNS and "piece_mode_mismatch" in L.AR
