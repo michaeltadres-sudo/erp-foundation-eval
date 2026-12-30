@@ -1,0 +1,35 @@
+"""D-149: the server half of the owner's «ركّب التحديث» button (deploy/trial/update_service, written by the server thread, reviewed here).
+Its own logic tests (fakes only) run with the rest; the trial copy's setup installs it root-only outside the checkout, a start after a reboot
+opens nothing while an update is under way or stuck, and the button's switch is set on the trial copy only. Not installed anywhere by this."""
+import pathlib
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SVC = ROOT / "deploy/trial/update_service"
+
+
+def test_the_service_logic_tests_pass():
+    r = subprocess.run([sys.executable, "-m", "unittest", "-q", "test_service"], cwd=SVC, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert "Ran 32 tests" in r.stderr or "Ran 3" in r.stderr
+
+
+def test_the_setup_installs_it_root_only_and_the_reboot_guard():
+    s = (ROOT / "deploy/trial/server_setup.sh").read_text(encoding="utf-8")
+    assert "install -d -o root -g root -m 700 /var/lib/paris-update" in s
+    assert 'update_service/service.py" /usr/local/lib/paris-update/service.py' in s and "enable --now paris-update.timer" in s
+    unit = s[s.index("cat > /etc/systemd/system/paris-trial.service"):]
+    unit = unit[:unit.index("UNIT\n", 60)]
+    assert "ExecStartPre=+/usr/bin/test ! -e /var/lib/paris-update/current.json -a ! -e /var/lib/paris-update/stuck" in unit
+    assert unit.index("paris-update/current.json") < unit.index("ExecStart=/usr/bin/bash")
+    assert "systemctl restart paris-update" not in s and "systemctl stop paris-update" not in s
+    u = (SVC / "paris-update.service").read_text(encoding="utf-8")
+    assert "python3 -I /usr/local/lib/paris-update/service.py" in u and "TimeoutStartSec=6h" in u and "UMask=0077" in u
+
+
+def test_the_switch_is_on_the_trial_copy_only():
+    t = (ROOT / "deploy/trial/trial_up.sh").read_text(encoding="utf-8")
+    assert "set-config paris_trial_update 1" in t
+    for p in (ROOT / "apps").rglob("*.py"):
+        assert "set-config paris_trial_update" not in p.read_text(encoding="utf-8", errors="ignore")
