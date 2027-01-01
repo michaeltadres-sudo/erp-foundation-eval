@@ -218,6 +218,25 @@ def back_problems(page, errors, failed=(), prev=None):
     except Exception as e:  # noqa: BLE001
         cov = {"covered": True, "by": "unknown", "what": f"the check could not run: {type(e).__name__}"}
     v = cover_verdict(cov)
+    if v == "fail" and "es-toast" in str(cov.get("what")):
+        # D-072 (1 Jan 2027, owner-lab 53151246760 and three more): Frappe's own passing alert (frappe.show_alert, the .es-toast box) sat over
+        # «رجوع» on the stock ledger report from the new year on. Such an alert goes by itself in a few seconds and the person presses after it:
+        # its words are printed, it is waited for (12 s at most), and «رجوع» still fails if the alert stays.
+        try:
+            words = page.evaluate("() => Array.from(document.querySelectorAll('.es-toast')).map(t => t.innerText).join(' | ')")
+        except Exception:  # noqa: BLE001
+            words = "?"
+        nm = _path(before).strip("/").replace("/", "_").replace("?", "_").replace("=", "_")[:60]
+        for _ in range(24):
+            time.sleep(0.5)
+            try:
+                cov = page.evaluate(COVERED)
+            except Exception:  # noqa: BLE001
+                break
+            if cover_verdict(cov) != "fail":
+                break
+        v = cover_verdict(cov)
+        out(f"{WHO['key']}_back_waited_for_a_passing_alert_{nm}", v != "fail", f"alert: {' '.join(str(words).split())[:240]}")
     if v == "fail":
         return f"«رجوع» is covered by {cov.get('by')} ({cov.get('what')}) and cannot be pressed"
     if v == "dialog":
