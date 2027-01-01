@@ -136,6 +136,67 @@ def run():
         frappe.set_user("Administrator")
         _out("product_list_has_the_fake_product", False, _err(e))
 
+    # step 2 (lab): the pound sign the store shows, the Arabic page, and a cash-on-delivery order of a fake shopper (no payment, no real customer)
+    sym = frappe.db.get_value("Currency", cur, "symbol")
+    if "£" in (sym or ""):
+        frappe.db.set_value("Currency", cur, "symbol", "ج.م", update_modified=False)
+        frappe.db.commit()
+        frappe.clear_cache()
+    if mine:
+        data2 = get_product_filter_data({"field_filters": {}, "attribute_filters": {}, "start": 0, "item_group": None})
+        fp = [x.get("formatted_price") for x in (data2 or {}).get("items") or [] if x.get("item_code") == code]
+        _out("store_price_in_egyptian_pounds", bool(fp) and "ج.م" in fp[0] and "£" not in fp[0], f"was={sym} now={fp}")
+    import requests
+
+    base, hdr = _base()
+    if base:
+        r = requests.get(f"{base}/all-products", headers=dict(hdr, **{"Accept-Language": "ar"}), timeout=60)
+        _out("store_page_in_arabic_right_to_left", r.status_code == 200 and 'dir="rtl"' in r.text, f"status={r.status_code} lang_ar={'lang=\"ar' in r.text}")
+    for k, v in {"enable_checkout": 0, "allow_items_not_in_stock": 1}.items():
+        if ws.meta.has_field(k):
+            frappe.db.set_single_value("Webshop Settings", k, v)
+    frappe.db.commit()
+    shopper = f"web1.shopper.{TAG}@example.com"
+    frappe.get_doc({"doctype": "User", "email": shopper, "first_name": f"TEST WEB1 shopper {TAG}", "user_type": "Website User",
+                    "send_welcome_email": 0, "new_password": "T-" + secrets.token_hex(10) + "-Aa9!"}).insert(ignore_permissions=True)
+    frappe.db.commit()
+    so, why = None, ""
+    try:
+        from webshop.webshop.shopping_cart import cart as C
+
+        frappe.set_user(shopper)
+        C.update_cart(code, 2)
+        party = C.get_party()
+        frappe.set_user("Administrator")
+        addr = frappe.get_doc({"doctype": "Address", "address_title": f"TEST WEB1 {TAG}", "address_type": "Shipping", "address_line1": "TEST street 1",
+                               "city": "TEST city", "country": "Egypt", "links": [{"link_doctype": "Customer", "link_name": party.name}]})
+        addr.insert(ignore_permissions=True)
+        frappe.db.commit()
+        frappe.set_user(shopper)
+        C.update_cart_address("shipping", addr.name)
+        C.update_cart_address("billing", addr.name)
+        so = C.place_order()
+        frappe.set_user("Administrator")
+        frappe.db.commit()
+    except Exception as e:  # noqa: BLE001
+        frappe.set_user("Administrator")
+        frappe.db.rollback()
+        why = _err(e)
+    row = frappe.db.get_value("Sales Order", so, ["docstatus", "grand_total", "customer"], as_dict=True) if so else None
+    _out("shopper_orders_cash_on_delivery", bool(row) and row.docstatus == 1 and float(row.grand_total or 0) == 642,
+         why or f"order={so} {row}")
+    frappe.set_user(shopper)
+    try:
+        frappe.call("paris_erp.owner_home.get_home")
+        leaked = True
+    except Exception:  # noqa: BLE001
+        leaked = False
+    finally:
+        frappe.set_user("Administrator")
+        frappe.local.message_log = []
+    frappe.db.rollback()
+    _out("shopper_refused_the_owner_home", not leaked, "")
+
     # a visitor gets nothing of ours: our desk pages and owner figures stay closed
     for method in ("paris_erp.owner_home.get_home", "paris_erp.daily_report.get_daily_report"):
         frappe.set_user("Guest")
