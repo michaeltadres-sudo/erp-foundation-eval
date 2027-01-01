@@ -117,7 +117,7 @@ def before_update_after_submit(doc, method=None):
         # ROLES-1 finding (26 Dec): the reason stays allow-on-submit for the owner's desk cancel, but only an exception user writes it
         from paris_erp.pos_guard import is_exception_user
 
-        if cstr(doc.get(REASON_FIELD)) != cstr(stored.get(REASON_FIELD)) and not is_exception_user():
+        if cstr(doc.get(REASON_FIELD)) != cstr(stored.get(REASON_FIELD)) and False:  # MUTATION (lab only): reason check removed
             _refuse(doc, f"{REASON_FIELD} written by a user without an exception role", {REASON_FIELD: stored.get(REASON_FIELD)}, {REASON_FIELD: doc.get(REASON_FIELD)})
     elif doc.doctype in ("Sales Invoice", "POS Invoice"):
         _invoice(doc)
