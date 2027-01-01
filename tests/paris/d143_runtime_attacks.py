@@ -262,7 +262,7 @@ def _run():
         code = [i for i in items if frappe.db.get_value("Item", i, "has_variants") == 0 and not frappe.db.get_value("Item", i, "disabled")][0]
         for wh in (WA, WB):
             x = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": COMPANY, "posting_date": frappe.utils.nowdate(),
-                                "set_posting_time": 1, "items": [{"item_code": code, "qty": 1, "t_warehouse": wh, "basic_rate": 10, "cost_center": comp.cost_center}]})
+                                "set_posting_time": 1, "to_warehouse": wh, "items": [{"item_code": code, "qty": 1, "t_warehouse": wh, "basic_rate": 10, "cost_center": comp.cost_center}]})
             x.insert(ignore_permissions=True)
             drafts.append(x.name)
         frappe.db.commit()
