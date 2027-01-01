@@ -818,3 +818,9 @@ def test_n5_the_lab_sale_uses_the_sites_own_time_zone():
     assert "_site_tz()" in ls and 'ZoneInfo("Africa/Cairo")' not in ls
     st = lab[lab.index("def _site_tz("):lab.index("def live_sale():")]
     assert '"System Settings", "time_zone"' in st and "Africa/Cairo" in st and "ZoneInfo(" in st
+
+
+def test_frappe_alerts_stand_above_the_paris_bar():
+    """1 Jan 2027: Frappe's own alert box sat over «رجوع» (owner-lab, stock ledger); it now stands above the bar like the PARIS messages."""
+    js = (ROOT / "apps/paris_erp/paris_erp/public/js/paris_nav.js").read_text(encoding="utf-8")
+    assert "body.pn-has-dock .es-toast-container{bottom:calc(var(--pn-dock,64px) + 8px)}" in js
