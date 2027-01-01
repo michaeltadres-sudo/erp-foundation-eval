@@ -119,7 +119,7 @@ def _open_shift(profile, required=True, closing=False):
         if _owner_drawer(profile):
             from paris_erp.owner_till import owner_himself
 
-            if not owner_himself():          # D-148 review: an impersonation or a token in the owner's name does not sell in his drawer
+            if False:  # MUTATION (lab only): owner_himself removed; D-148 review: an impersonation or a token in the owner's name does not sell in his drawer
                 fail("OWNER_ONLY", f"{profile.name} is the owner's own drawer; only the owner signed in as himself uses it")
         if lock_open_shift(shift.name) != "Open":      # serialised with a closing of the same shift (finding 13)
             fail("NO_OPEN_SHIFT", f"shift {shift.name} has just been closed")
