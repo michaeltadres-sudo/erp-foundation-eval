@@ -151,7 +151,8 @@ def run():
     base, hdr = _base()
     if base:
         r = requests.get(f"{base}/all-products", headers=dict(hdr, **{"Accept-Language": "ar"}), timeout=60)
-        _out("store_page_in_arabic_right_to_left", r.status_code == 200 and 'dir="rtl"' in r.text, f"status={r.status_code} lang_ar={'lang=\"ar' in r.text}")
+        rtl = 'dir="rtl"' in r.text
+        _out("store_page_in_arabic_right_to_left", r.status_code == 200 and rtl, f"status={r.status_code} rtl={rtl}")
     for k, v in {"enable_checkout": 0, "allow_items_not_in_stock": 1}.items():
         if ws.meta.has_field(k):
             frappe.db.set_single_value("Webshop Settings", k, v)
