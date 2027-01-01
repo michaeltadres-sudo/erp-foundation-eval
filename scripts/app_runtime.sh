@@ -92,4 +92,7 @@ tail -1 /tmp/app_migrate.log
 $COMPOSE exec -T backend bench --site $SITE execute frappe.utils.password.get_encryption_key > /dev/null 2>&1 || true
 $COMPOSE restart backend frontend websocket queue-short queue-long scheduler > /dev/null 2>&1
 wait_ping 60 || { echo "app_runtime: ERPNext did not answer after the restart"; exit 1; }
-guards "$APP"
+guards "$APP"; rc=$?
+# WEB-1 (lab only): a branch that holds lab/webshop.on also gets Frappe's Payments and Webshop apps after paris_erp
+if [ $rc = 0 ] && [ "$APP" = paris_erp ] && [ -f lab/webshop.on ]; then bash scripts/webshop_runtime.sh || rc=1; fi
+exit $rc
