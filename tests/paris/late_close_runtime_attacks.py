@@ -274,6 +274,28 @@ def _run():
         ok, d = write_reason(SM, target)
         # D-072 (run 52551692542): the document's own permission check refuses him before the shift guard; refused either way
         _out("closing_reason_sales_manager_without_an_exception_role_refused", not ok and ("SHIFT_STATE" in d or d.startswith("PermissionError")), d)
+        # Gemini review of group A part 1 (1 Jan 2027), claim 1: the check above is refused by the document's own permission check first, so it
+        # would still pass with the shift guard's reason check removed. This one calls the shift guard itself as the same Sales Manager, on the
+        # stored closing with only the reason changed: it must refuse with SHIFT_STATE (and an exception user must get through it).
+        from paris_erp import shift_guard as SG
+
+        def guard_only(user):
+            def go():
+                doc = frappe.get_doc("POS Closing Entry", target)
+                doc.set(G.REASON_FIELD, f"TEST closing reason through the guard alone by {user} for the runtime run {TAG}")
+                SG.before_update_after_submit(doc)
+            try:
+                as_user(user, go)
+                res = (True, "passed the guard")
+            except Exception as e:  # noqa: BLE001
+                res = (False, _err(e))
+            frappe.db.rollback()
+            frappe.local.message_log = []
+            return res
+        ok, d = guard_only(SM)
+        _out("closing_reason_guard_itself_refuses_a_sales_manager", not ok and _code(d) == "SHIFT_STATE" and G.REASON_FIELD in d, d)
+        ok, d = guard_only(AM)
+        _out("closing_reason_guard_itself_lets_an_exception_role_through", ok, d)
         stored = frappe.db.get_value("POS Closing Entry", target, G.REASON_FIELD)
         _out("closing_reason_nothing_stored_by_the_attempts", not (stored or "").startswith("TEST closing reason"), f"stored={_clean(stored, 80)}")
 

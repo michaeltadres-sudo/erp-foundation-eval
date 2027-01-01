@@ -258,7 +258,10 @@ def _run():
     ok, r = attempt(CA, lambda: P.submit_invoice(sale_sp(PA)))
     _out("cashier_still_sells_in_his_own_shift", ok, str(r) if not ok else r.get("invoice"))
     ok, r = attempt(SM, lambda: P.submit_invoice(sale(OD)))
-    _out("a_system_manager_who_is_not_the_owner_cannot_sell_in_his_drawer", not ok, str(r) if not ok else r.get("invoice"))
+    # Gemini review of group A part 1 (1 Jan 2027), claim 2: any refusal passed. The refusal must be the shift's own person check (the owner's
+    # shift belongs to him), not some other stop; D-072: this test was written this month and only its pass condition is narrowed.
+    _out("a_system_manager_who_is_not_the_owner_cannot_sell_in_his_drawer", not ok and _code(str(r)) == "NO_OPEN_SHIFT" and "belongs to" in str(r)
+         and OWNER in str(r), str(r) if not ok else r.get("invoice"))
 
     def disable_drawer():
         doc = frappe.get_doc("POS Profile", OD)

@@ -245,6 +245,45 @@ def _run():
     ok, r = tries(BMA, lambda: MC.checklist())
     _out("bm_month_close_opens", ok, str(r)[:160] if not ok else "")
     _out("bm_month_close_no_other_branch_row", ok and WB not in str(r), "WB named" if ok and WB in str(r) else "")
+    # Gemini review of group A part 1 (1 Jan 2027), claim 3: the check above also passed on an answer that names no branch at all. Now a draft
+    # stock entry of this month sits in EACH branch: the owner must see both (the data is there), then the branch manager his own and not the other.
+    month = frappe.utils.nowdate()[:7]
+
+    def named_branches(res):
+        out = set()
+        for co in (res or {}).get("companies") or []:
+            for line in co.get("lines") or []:
+                out.update(x.get("branch") for x in line.get("by_branch") or [] if x.get("branch"))
+        return out
+    drafts = []
+    try:
+        items = frappe.get_all("Item Price", filters={"price_list": "TEST RETAIL", "price_list_rate": [">", 0]}, pluck="item_code",
+                               order_by="item_code asc", limit=20)
+        code = [i for i in items if frappe.db.get_value("Item", i, "has_variants") == 0 and not frappe.db.get_value("Item", i, "disabled")][0]
+        for wh in (WA, WB):
+            x = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": COMPANY, "posting_date": frappe.utils.nowdate(),
+                                "set_posting_time": 1, "items": [{"item_code": code, "qty": 1, "t_warehouse": wh, "basic_rate": 10, "cost_center": comp.cost_center}]})
+            x.insert(ignore_permissions=True)
+            drafts.append(x.name)
+        frappe.db.commit()
+    except Exception as e:  # noqa: BLE001
+        frappe.db.rollback()
+        _info(f"month close drafts not made: {_err(e)}")
+    _out("month_close_test_drafts_made_in_both_branches", len(drafts) == 2, f"made={drafts}")
+    ok, r = tries(OWNER, lambda: MC.checklist(month))
+    seen = named_branches(r) if ok else set()
+    _out("owner_month_close_names_both_branches", ok and {WA, WB} <= seen, str(r)[:160] if not ok else f"named={sorted(seen & {WA, WB})}")
+    ok, r = tries(BMA, lambda: MC.checklist(month))
+    seen = named_branches(r) if ok else set()
+    _out("bm_month_close_names_his_own_branch", ok and WA in seen, str(r)[:160] if not ok else f"named={sorted(seen)}")
+    _out("bm_month_close_other_branch_absent_with_data_there", ok and WA in seen and WB not in seen and WB not in str(r),
+         str(r)[:160] if not ok else f"named={sorted(seen)}")
+    for n in drafts:
+        try:
+            frappe.delete_doc("Stock Entry", n, ignore_permissions=True, force=True)
+        except Exception as e:  # noqa: BLE001
+            _info(f"draft {n} not deleted: {_err(e)}")
+    frappe.db.commit()
     ok, r = tries(BMA, lambda: MC.close_month(frappe.utils.nowdate()[:7], COMPANY))
     _out("bm_month_close_close_refused", not ok, str(r)[:160])
     # the accountant: the three pages answer (his reach stays chain-wide until the owner answers, D-143 open question)
