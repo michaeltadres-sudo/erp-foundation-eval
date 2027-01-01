@@ -129,8 +129,9 @@ def run():
         items = (data or {}).get("items") or []
         mine = [x for x in items if x.get("item_code") == code]
         _out("product_list_has_the_fake_product", bool(mine), f"items={len(items)}")
-        price = (mine[0].get("price_info") or {}) if mine else {}
-        _out("product_price_comes_from_the_price_list", price and float(price.get("price_list_rate") or 0) == 321, f"price_info={price}")
+        # the query puts the price fields on the item itself (webshop product_data_engine/query.py get_price_discount_info)
+        price = {k: mine[0].get(k) for k in ("price_list_rate", "formatted_price")} if mine else {}
+        _out("product_price_comes_from_the_price_list", bool(price) and float(price.get("price_list_rate") or 0) == 321, f"price={price}")
     except Exception as e:  # noqa: BLE001
         frappe.set_user("Administrator")
         _out("product_list_has_the_fake_product", False, _err(e))
