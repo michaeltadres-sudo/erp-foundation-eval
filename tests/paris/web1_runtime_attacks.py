@@ -29,17 +29,37 @@ def _err(e):
     return f"{type(e).__name__}: {str(e)[:300]}".replace("\n", " ")
 
 
-def page(path):
-    """(status, html) of a website page as a visitor (Guest)."""
-    from frappe.website.serve import get_response
+def _base():
+    import requests
 
-    frappe.set_user("Guest")
-    frappe.local.form_dict = frappe._dict()
-    try:
-        r = get_response(path)
-        return r.status_code, r.get_data(as_text=True)
-    finally:
-        frappe.set_user("Administrator")
+    hdr = {"X-Frappe-Site-Name": frappe.local.site, "Host": frappe.local.site}
+    for b in ("http://127.0.0.1:8000", "http://backend:8000", "http://frontend:8080", "http://localhost:8080"):
+        try:
+            r = requests.get(b + "/api/method/ping", headers=hdr, timeout=15)
+            if r.status_code == 200 and "pong" in r.text:
+                return b, hdr
+        except Exception:  # noqa: BLE001
+            continue
+    return None, hdr
+
+
+def page(path):
+    """(status, html) of a website page as a visitor (no login), over real HTTP."""
+    import requests
+
+    base, hdr = _base()
+    if not base:
+        return 0, "no site address answered"
+    r = requests.get(f"{base}/{path.lstrip('/')}", headers=hdr, timeout=60, allow_redirects=False)
+    return r.status_code, r.text
+
+
+def last_error():
+    rows = frappe.get_all("Error Log", fields=["method", "error"], order_by="creation desc", limit=1)
+    if not rows:
+        return ""
+    lines = [x for x in (rows[0].error or "").splitlines() if x.strip()]
+    return f"{rows[0].method}: {' / '.join(lines[-3:])}"
 
 
 def run():
@@ -64,17 +84,21 @@ def run():
                     "is_stock_item": 1, "description": "TEST WEB1 fake dress"}).insert(ignore_permissions=True)
     frappe.get_doc({"doctype": "Item Price", "item_code": code, "price_list": PL, "price_list_rate": 321}).insert(ignore_permissions=True)
     ws = frappe.get_single("Webshop Settings")
-    want = {"enabled": 1, "show_price": 1, "price_list": PL, "company": COMPANY, "products_per_page": 20, "show_stock_availability": 0}
+    cg = frappe.get_all("Customer Group", filters={"is_group": 0}, pluck="name", limit=1)
+    want = {"enabled": 1, "show_price": 1, "price_list": PL, "company": COMPANY, "products_per_page": 20, "show_stock_availability": 0,
+            "default_customer_group": cg[0] if cg else None, "hide_price_for_guest": 0, "login_required_to_view_products": 0}
     for k, v in want.items():
         if ws.meta.has_field(k):
             ws.set(k, v)
     try:
         ws.flags.ignore_permissions = True
         ws.save()
-        _info(f"Webshop Settings set: {[k for k in want if ws.meta.has_field(k)]}")
+        saved = ""
     except Exception as e:  # noqa: BLE001
         frappe.db.rollback()
-        _info(f"Webshop Settings not saved: {_err(e)}")
+        saved = _err(e)
+    _out("store_settings_saved_with_the_fake_price_list", not saved and frappe.db.get_single_value("Webshop Settings", "price_list") == PL,
+         saved or f"set {[k for k in want if ws.meta.has_field(k)]}")
     frappe.db.commit()
     wi = None
     try:
@@ -91,10 +115,11 @@ def run():
     _info(f"route={route}")
     if route:
         st, html = page(route)
-        _out("product_page_opens_for_a_visitor", st == 200 and f"TEST WEB1 dress {TAG}" in html, f"status={st} len={len(html)}")
-        _info(f"product page shows the price 321: {'321' in html}")
+        _out("product_page_opens_for_a_visitor", st == 200 and f"TEST WEB1 dress {TAG}" in html,
+             f"route={route} status={st} len={len(html)} {last_error() if st >= 500 else ''}")
+        _out("product_page_shows_the_price", st == 200 and "321" in html, f"status={st}")
     st, html = page("all-products")
-    _out("product_list_opens_for_a_visitor", st == 200, f"status={st}")
+    _out("product_list_opens_for_a_visitor", st == 200, f"status={st} {last_error() if st >= 500 else ''}")
     try:
         from webshop.webshop.api import get_product_filter_data
 
