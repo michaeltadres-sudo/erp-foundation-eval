@@ -15,8 +15,12 @@ export DEBIAN_FRONTEND=noninteractive
 [ "$(uname -m)" = aarch64 ] || say "note: not an Arm server ($(uname -m)); the same steps apply"
 
 say "1 packages"
-apt-get update -q >/dev/null
-apt-get install -yq docker.io docker-compose-v2 caddy git curl jq python3 python3-requests openssl unattended-upgrades netfilter-persistent iptables-persistent >/dev/null
+if [ "${PARIS_GOING_BACK:-}" = 1 ]; then      # D-149: the update service is going back to this version: its packages are here, the internet may not be
+  say "going back: packages left as they are"
+else
+  apt-get update -q >/dev/null
+  apt-get install -yq docker.io docker-compose-v2 caddy git curl jq python3 python3-requests openssl unattended-upgrades netfilter-persistent iptables-persistent >/dev/null
+fi
 systemctl enable --now docker >/dev/null
 id ubuntu >/dev/null 2>&1 && usermod -aG docker ubuntu
 printf '#!/bin/sh\nexec bash /home/ubuntu/paris/deploy/trial/pw_tty.sh\n' > /usr/local/bin/paris-password; chmod 755 /usr/local/bin/paris-password   # he types: ssh -t ubuntu@<IP> paris-password
@@ -133,11 +137,31 @@ User=ubuntu
 EnvironmentFile=/etc/paris-trial.env
 WorkingDirectory=/home/ubuntu/paris
 ExecStartPre=-/usr/local/sbin/paris-trial-half-check
+# D-149: while an update is under way or stuck, a start after a reboot opens nothing (no "-": the unit fails); the update service then
+# finishes or goes back by itself, and starts the program itself
+ExecStartPre=+/usr/bin/test ! -e /var/lib/paris-update/current.json
+ExecStartPre=+/usr/bin/test ! -e /var/lib/paris-update/stuck
 ExecStart=/usr/bin/bash deploy/trial/trial_up.sh --start
 TimeoutStartSec=1800
 [Install]
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload && systemctl enable paris-trial.service >/dev/null
+
+say "8 the update service of the owner's «ركّب التحديث» button (D-149; root only, outside the checkout)"
+# never `systemctl restart` or `stop` paris-update.service here: during an update this script runs INSIDE it
+install -d -o root -g root -m 700 /var/lib/paris-update
+install -d -o root -g root -m 755 /usr/local/lib/paris-update
+# review 1 #4: during an update (current.json there) this script runs inside the service: the running, tested service.py stays, so a cut is
+# brought back by the version that started the update; the new one waits beside it as service.py.next, for the service to put in place
+# once the update ended well (the server thread's side: done OK moves service.py.next over service.py)
+if [ -e /var/lib/paris-update/current.json ]; then
+  install -o root -g root -m 644 "$(dirname "$0")/update_service/service.py" /usr/local/lib/paris-update/service.py.next
+  echo "INFO the update service itself is replaced after this update ends well, not during it"
+else
+  install -o root -g root -m 644 "$(dirname "$0")/update_service/service.py" /usr/local/lib/paris-update/service.py
+fi
+install -o root -g root -m 644 "$(dirname "$0")/update_service/paris-update.service" "$(dirname "$0")/update_service/paris-update.timer" /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now paris-update.timer >/dev/null
 
 say "DONE (ports open from outside: 22 80 443)"

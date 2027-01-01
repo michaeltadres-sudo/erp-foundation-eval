@@ -1,0 +1,10 @@
+[Unit]
+Description=PARIS trial copy (fake data): install the update the owner asked for
+After=docker.service network-online.target paris-trial.service
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/paris-update/service.py
+# every step inside has its own limit; together they stay under this
+TimeoutStartSec=6h
+UMask=0077

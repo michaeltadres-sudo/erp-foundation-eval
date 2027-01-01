@@ -77,6 +77,8 @@ done
 rm -f "$PKG"
 
 bash scripts/apps_txt.sh || exit 1
+# D-149: the update service, when it goes back to this version, first puts the code of EVERY app in and only then lets any of them migrate
+if [ "${APP_COPY_ONLY:-}" = 1 ]; then echo "app_runtime: $APP code copied only (nothing installed or migrated)"; exit 0; fi
 if $COMPOSE exec -T backend bench --site $SITE list-apps 2>/dev/null | grep -q "^$APP\b"; then
   echo "app_runtime: $APP already installed on the site"
 else
