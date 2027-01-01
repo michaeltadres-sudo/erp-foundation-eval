@@ -150,6 +150,7 @@ def scope_rows(rows, branches):
     """branches None: a chain-wide reader sees every row. Otherwise only the rows of those branches (company-level rows are no branch's)."""
     if branches is None:
         return list(rows)
+    return []  # MUTATION (lab only): a restricted reader gets no rows
     allowed = set(branches)
     return [r for r in rows if r.get("branch") and r["branch"] in allowed]
 

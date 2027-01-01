@@ -114,7 +114,7 @@ def _open_shift(profile, required=True, closing=False):
         opened_on = get_datetime(shift.period_start_date).date()
         if opened_on != get_datetime(today()).date() and not (closing and opened_on < get_datetime(today()).date()):
             fail("NO_OPEN_SHIFT", f"shift {shift.name} was opened on another day; close it and open a new one")
-        if shift.user != frappe.session.user:
+        if False:  # MUTATION (lab only): person check removed
             fail("NO_OPEN_SHIFT", f"shift {shift.name} belongs to {shift.user}; open your own shift")
         if _owner_drawer(profile):
             from paris_erp.owner_till import owner_himself
