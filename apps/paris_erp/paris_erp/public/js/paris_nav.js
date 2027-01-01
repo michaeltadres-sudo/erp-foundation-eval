@@ -198,6 +198,9 @@
 		"body.pn-has-dock{padding-bottom:calc(var(--pn-dock,64px) + 4px) !important}" +
 		"body.pn-has-dock #pp-root{bottom:var(--pn-dock,64px)}" +
 		"body.pn-has-dock .pp-msg{bottom:calc(var(--pn-dock,64px) + 8px)}" +
+		// 1 Jan 2027 (owner-lab 53151246760, 53157655689): Frappe's own alerts (.es-toast-container, fixed 12px from the bottom, bottom-left in
+		// Arabic) sat over «رجوع»; ERPNext's "item valuation reposting in progress" alert on the stock ledger stays long enough to block it
+		"body.pn-has-dock .es-toast-container{bottom:calc(var(--pn-dock,64px) + 8px)}" +
 		// the cashier screen: its dialogs (fixed, inside #pp-root, z 1029) cover the bar, never the other way round; re-review N1: the dock is
 		// still above Frappe's own phone tab bar (frappe-mobile-nav, z 1010, Frappe 16.60.2 mobile_nav.scss), which hid «رجوع» and «خروج» here
 		"body.pn-pos #paris-nav .pn-dock{z-index:1020}" +
