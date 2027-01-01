@@ -262,6 +262,17 @@ def _run():
     # shift belongs to him), not some other stop; D-072: this test was written this month and only its pass condition is narrowed.
     _out("a_system_manager_who_is_not_the_owner_cannot_sell_in_his_drawer", not ok and _code(str(r)) == "NO_OPEN_SHIFT" and "belongs to" in str(r)
          and OWNER in str(r), str(r) if not ok else r.get("invoice"))
+    # the second lock of the same path: the owner's NAME in an impersonated session (or a token) does not sell in his drawer (owner_himself)
+
+    def sell_impersonated():
+        old = frappe.session.data
+        frappe.session.data = frappe._dict(old or {}, impersonated_by=f"impersonator.{TAG}@example.com")
+        try:
+            return P.submit_invoice(sale(OD))
+        finally:
+            frappe.session.data = old
+    ok, r = attempt(OWNER, sell_impersonated)
+    _out("an_impersonated_owner_cannot_sell_in_his_drawer", not ok and _code(str(r)) == "OWNER_ONLY", str(r) if not ok else r.get("invoice"))
 
     def disable_drawer():
         doc = frappe.get_doc("POS Profile", OD)
