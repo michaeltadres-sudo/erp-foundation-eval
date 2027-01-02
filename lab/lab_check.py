@@ -387,6 +387,8 @@ def live_sale():
     pages_browser_check(pw2)
     # TRIAL (24 Dec): the server's own update path, over an already built copy that runs the trial server's program
     update_check(pw2)
+    if os.path.exists(os.path.join(HERE, "webshop.on")):
+        store_pictures_check()
     # the program on the iPhone home screen (/paris-home: manifest, icons, Apple tags); opening it from the home screen itself is not testable here
     rm = requests.get(f"{URL}/paris-home.webmanifest", timeout=60)
     man = rm.json() if rm.ok else {}
@@ -763,6 +765,23 @@ finally:
     frappe.destroy()
 """
 UPDATE_FROM = os.environ.get("LAB_UPDATE_FROM", "0d34db16745b638770f8e303a484ce074a5bbfbc")   # what the trial server runs (or 31a917c)
+
+
+def store_pictures_check():
+    """WEB-1 (lab only): phone pictures of the lab store; its CHECK lines count here, its STOREPIC lines go to the log as they are."""
+    try:
+        p = subprocess.run(["python3", "lab/store_pictures.py", URL], capture_output=True, text=True, timeout=1800)
+    except subprocess.TimeoutExpired as e:
+        check("store_pictures_finished_in_time", False, "under 30 minutes", str(e.stdout or "")[-300:])
+        return
+    for ln in p.stdout.splitlines():
+        m = re.match(r"CHECK store_pictures (\S+)=(PASS|FAIL) ?(.*)", ln)
+        if m:
+            check("store_" + m.group(1), m.group(2) == "PASS", "works", m.group(3)[:300])
+        elif ln.startswith("STOREPIC "):
+            print(ln, flush=True)
+    if "RESULT store_pictures" not in p.stdout:
+        check("store_pictures_ran", False, "a RESULT line", (p.returncode, p.stdout[-300:], p.stderr[-600:]))
 
 
 def update_check(owner_pw):

@@ -20,3 +20,15 @@ def test_webshop_comes_from_frappe_only():
 def test_the_trial_scripts_do_not_add_webshop():
     for f in (ROOT / "deploy/trial").rglob("*.sh"):
         assert "webshop_runtime" not in f.read_text(encoding="utf-8"), f
+
+
+def test_store_pictures_keep_the_fake_password_out_of_logs_and_command_lines():
+    s = (ROOT / "lab/store_pictures.py").read_text(encoding="utf-8")
+    assert "sys.stdin.read()" in s and "input=pw" in s and "{pw}" not in s
+    assert not re.search(r"print\([^)]*\bpw\b", s)
+    assert 'viewport={"width": 390, "height": 844}' in s and 'locale="ar-EG"' in s
+
+
+def test_store_pictures_only_on_a_store_branch():
+    lc = (ROOT / "lab/lab_check.py").read_text(encoding="utf-8")
+    assert 'os.path.exists(os.path.join(HERE, "webshop.on"))' in lc and "store_pictures_check()" in lc
