@@ -20,6 +20,9 @@ STORE_CSS = (
     ".item-card .item-title,.product-title{color:#13294B;font-weight:600}"
     ".item-card .item-price,.product-price{color:#B08D57;font-weight:700}"
     "footer,.web-footer{background:#F4F1EA;border-top:1px solid #E4DED3}"
+    # the first phone pictures (2 Jan 2027, run 53285347450): the item code and group under the name, and the builder's line in the footer, are
+    # not for a shopper
+    ".product-code,.footer-powered{display:none !important}"
 )
 
 
@@ -40,6 +43,13 @@ def fix_cart_contact(doc, method=None):
         if _linked(name, party_type, party):
             doc.contact_person = name
             return
+
+
+def arabic_for_new_shopper(doc, method=None):
+    """A store sign-up (a Website User made with no language of its own) speaks Arabic: the first phone pictures showed the cart of such an
+    account in English, left to right. Desk users, and any account given a language, are left as they are."""
+    if cstr(doc.get("user_type")) == "Website User" and not cstr(doc.get("language")) and doc.meta.has_field("language") and frappe.db.exists("Language", "ar"):
+        doc.language = "ar"
 
 
 class StoreCssPage:

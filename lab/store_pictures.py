@@ -1,7 +1,8 @@
 """WEB-1 (lab only, fake data): phone pictures of the lab store for the owner to judge (home list, a model with sizes and colours, the cart,
 the cash-on-delivery order). Runs on a lab that has Frappe's Webshop app (a branch holding lab/webshop.on). The fake store data is made in
 the site by a small bench script; the pictures are taken at 390 x 844 (a phone) in Arabic and printed as JPEG base64 lines
-"STOREPIC <name> <i>/<n> <chunk>" so they can be taken from the run's log. No password is printed: the fake shopper's one is made here."""
+"STOREPIC <name> <i>/<n> <chunk>" so they can be taken from the run's log. No password is printed: the fake shopper's one is made here.
+The shopper account is made with no language of its own, as a sign-up from the store would be (PARIS gives such an account Arabic)."""
 import base64
 import json
 import secrets
@@ -104,16 +105,33 @@ def main():
         ctx = br.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, locale="ar-EG", device_scale_factor=2,
                              extra_http_headers={"Accept-Language": "ar"})
         page = ctx.new_page()
+        errors = []
+        page.on("console", lambda m: m.type == "error" and errors.append(m.text[:160]))
+        page.on("pageerror", lambda e: errors.append(str(e)[:160]))
         shots = {}
 
-        def shot(name, path, full=False):
+        def shot(name, path, full=False, wait_for=None):
             r = page.goto(URL + "/" + path.lstrip("/"), wait_until="networkidle", timeout=90000)
+            if wait_for:                                  # the product list is drawn by the page's own script after it loads (the first pictures caught it empty)
+                try:
+                    page.wait_for_selector(wait_for, timeout=30000)
+                    out(f"{name}_shows_its_products", True, wait_for)
+                except Exception:
+                    out(f"{name}_shows_its_products", False, f"{wait_for} not drawn; page errors: {' | '.join(errors[-3:]) or 'none'}")
             page.wait_for_timeout(1500)
             shots[name] = page.screenshot(type="jpeg", quality=55, full_page=full)
             out(f"{name}_opens", bool(r and r.ok), f"{r.status if r else '-'} {path}")
 
-        shot("1_list", "all-products", full=True)
+        shot("1_list", "all-products", full=True, wait_for=".item-card")
         shot("2_model", info["model_route"], full=True)
+        try:                                              # the size and colour picker, as the shopper sees it after pressing the button
+            page.locator(".btn-configure").first.click(timeout=15000)
+            page.wait_for_selector(".modal.show, .modal-dialog", timeout=15000)
+            page.wait_for_timeout(1500)
+            shots["2b_picker"] = page.screenshot(type="jpeg", quality=55)
+            out("2b_picker_opens", True)
+        except Exception as e:
+            out("2b_picker_opens", False, str(e).split("\n")[0][:200])
         shot("3_dress", info["first_route"], full=True)
         r = ctx.request.post(URL + "/api/method/login", form={"usr": shopper, "pwd": pw})
         out("shopper_signs_in", r.ok, str(r.status))

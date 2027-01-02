@@ -1045,6 +1045,8 @@ page_renderer.append("paris_erp.menu.NavScriptPage")
 # WEB-1 (lab only): a returning shopper's cart keeps his own Contact (paris_erp.web_store); a no-op for every other Quotation
 doc_events.setdefault("Quotation", {})
 doc_events["Quotation"]["before_validate"] = _as_list(doc_events["Quotation"].get("before_validate")) + ["paris_erp.web_store.fix_cart_contact"]
+doc_events.setdefault("User", {})
+doc_events["User"]["before_insert"] = _as_list(doc_events["User"].get("before_insert")) + ["paris_erp.web_store.arabic_for_new_shopper"]
 # WEB-1 (lab only): the PARIS colours on the website pages (the store), served by paris_erp.web_store (no /assets build needed)
 page_renderer.append("paris_erp.web_store.StoreCssPage")
 web_include_css = list(globals().get("web_include_css") or []) + ["/paris-store.css"]

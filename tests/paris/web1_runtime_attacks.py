@@ -161,6 +161,8 @@ def run():
     frappe.get_doc({"doctype": "User", "email": shopper, "first_name": f"TEST WEB1 shopper {TAG}", "user_type": "Website User",
                     "send_welcome_email": 0, "new_password": "T-" + secrets.token_hex(10) + "-Aa9!"}).insert(ignore_permissions=True)
     frappe.db.commit()
+    lang = frappe.db.get_value("User", shopper, "language")
+    _out("a_store_sign_up_speaks_arabic", lang == "ar", f"language={lang!r}")
     so, why = None, ""
     try:
         from webshop.webshop.shopping_cart import cart as C
@@ -288,6 +290,13 @@ def run():
     st_css, css = page("paris-store.css")
     st_pg, html_pg = page("all-products")
     _out("store_pages_carry_the_paris_colours", st_css == 200 and "#13294B" in css and "/paris-store.css" in html_pg, f"css={st_css} page={st_pg}")
+    _out("store_css_hides_the_item_code_and_the_builder_line", ".product-code" in css and ".footer-powered" in css, f"css={st_css}")
+    frappe.local.lang = "ar"
+    frappe.clear_cache()
+    words = {en: frappe._(en) for en in ("All Products", "Select Variant", "Add to Quote", "Request for Quote", "Continue Shopping")}
+    frappe.local.lang = "en"
+    _out("store_words_in_arabic", all(en != ar and any("\u0600" <= ch <= "\u06ff" for ch in ar) for en, ar in words.items()),
+         "; ".join(f"{en}={ar}" for en, ar in words.items()))
 
     # a visitor gets nothing of ours: our desk pages and owner figures stay closed
     for method in ("paris_erp.owner_home.get_home", "paris_erp.daily_report.get_daily_report"):
