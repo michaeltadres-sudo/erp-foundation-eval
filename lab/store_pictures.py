@@ -122,7 +122,7 @@ def main():
             shots[name] = page.screenshot(type="jpeg", quality=55, full_page=full)
             out(f"{name}_opens", bool(r and r.ok), f"{r.status if r else '-'} {path}")
 
-        shot("1_list", "all-products", full=True, wait_for=".item-card")
+        shot("1_list", "all-products", full=True, wait_for=".item-card, .list-row")
         shot("2_model", info["model_route"], full=True)
         try:                                              # the size and colour picker, as the shopper sees it after pressing the button
             page.locator(".btn-configure").first.click(timeout=15000)

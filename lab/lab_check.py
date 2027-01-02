@@ -106,7 +106,10 @@ def scope():
     for dt, f in (("Customer", "customer_name"), ("Supplier", "supplier_name"), ("Item", "item_name"), ("Warehouse", "name"), ("Company", "name")):
         code, rows = get_list(owner, dt, [f])
         names += [(dt, x[f]) for x in rows or [] if not str(x[f]).startswith("TEST") and x[f] not in ("Stores - TPG", "Work In Progress - TPG", "Finished Goods - TPG",
-                                                                                                     "Goods In Transit - TPG", "All Warehouses - TPG")]
+                                                                                                     "Goods In Transit - TPG", "All Warehouses - TPG")
+                  # D-072 (WEB-1, 2 Jan 2027, run 53311015315): on a store branch, the one customer PARIS makes for store visitors (paris_erp.web_store,
+                  # no person, no orders) is system-made like the warehouses above; only that exact name, only for Customer, only with the store on
+                  and not (dt == "Customer" and x[f] == "زائر المتجر" and os.path.exists(os.path.join(HERE, "webshop.on")))]
     check("only_fake_names", not names, "every customer, supplier, item, warehouse, company named TEST", names[:8])
     code, us = get_list(owner, "User", ["name"], {"enabled": 1, "user_type": "System User"})
     others = [x["name"] for x in us or [] if x["name"] != "Administrator" and not x["name"].endswith("@test.example")]

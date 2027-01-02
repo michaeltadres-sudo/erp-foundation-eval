@@ -143,7 +143,8 @@ def test_store_scripts_get_the_arabic_store_words_on_an_arabic_page_only():
     AR.update({r[0]: r[1] for r in csv.reader((ROOT / "apps/paris_erp/paris_erp/translations/ar.csv").open(encoding="utf-8")) if r})
     m = _load(set(), [])
     words = m._store_words()
-    assert words["Select Variant for {0}"] == AR["Select Variant for {0}"] and len(words) == len(AR)
+    assert words["Select Variant for {0}"] == AR["Select Variant for {0}"] and set(AR) <= set(words)
+    assert "Next" in words and set(words) == set(AR) | set(m.STORE_JS_KNOWN_WORDS)       # "Next" keeps ERPNext's own Arabic (fourth pictures)
     m.frappe.local.lang = "en"
     assert m._store_words() == {}
     m.frappe.local.lang = "ar"
@@ -195,3 +196,8 @@ def test_store_visitor_made_after_every_migrate_and_only_with_the_store():
     install = (ROOT / "apps/paris_erp/paris_erp/install.py").read_text(encoding="utf-8")
     after = install[install.index("def after_migrate"):install.index("def before_uninstall")]
     assert "web_store.ensure_store_visitor()" in after
+
+
+def test_list_rows_fit_a_phone():
+    m = _load(set(), [])
+    assert "@media (max-width:576px){.list-row .col-8,.list-row .cart-action-container{flex:0 0 100%" in m.STORE_CSS

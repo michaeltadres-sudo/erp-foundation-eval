@@ -10,6 +10,9 @@ from frappe.utils import cstr
 
 STORE_CSS_PATH = "paris-store.css"
 STORE_JS_PATH = "paris-store.js"
+# Words Webshop's own scripts use that Frappe or ERPNext already have in Arabic: a plain website page gives its scripts none, so the fourth phone
+# pictures still showed "Next" under the product list. Their Arabic stays Frappe's and ERPNext's own (taken with frappe._, not written here).
+STORE_JS_KNOWN_WORDS = ('Actions', 'Clear', 'Contact Us', 'Discounts', 'Email', 'Full Name', 'In stock', 'Item Code', 'Loading...', 'Message', 'Next', 'Note', 'Organization Name', 'Out of stock', 'Phone Number', 'Published', 'Send', 'Subject', 'Submit')
 # PARIS look for the store pages (the same navy and sand as the PARIS bar, paris_nav.js); colours only, Arabic right to left stays Frappe's own
 STORE_CSS = (
     ":root{--primary:#13294B;--primary-color:#13294B;--btn-primary:#13294B;--primary-light:#F4F1EA;--paris-sand:#E4DED3;--paris-gold:#B08D57}"
@@ -24,6 +27,9 @@ STORE_CSS = (
     # the first phone pictures (2 Jan 2027, run 53285347450): the item code and group under the name, and the builder's line in the footer, are
     # not for a shopper
     ".product-code,.footer-powered{display:none !important}"
+    # the product list as rows on a phone: the fourth pictures showed the add-to-cart button pushed off the screen; on a narrow screen the button
+    # goes under the name instead of beside it
+    "@media (max-width:576px){.list-row .col-8,.list-row .cart-action-container{flex:0 0 100%;max-width:100%;margin:6px 0 0 0 !important}}"
 )
 
 
@@ -89,7 +95,7 @@ def _store_words():
         return {}
     with open(path, encoding="utf-8") as f:
         keys = [row[0] for row in csv.reader(f) if row]
-    return {k: frappe._(k) for k in keys}
+    return {k: frappe._(k) for k in list(keys) + [w for w in STORE_JS_KNOWN_WORDS if w not in keys]}
 
 
 class StoreJsPage:
