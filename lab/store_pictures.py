@@ -119,6 +119,8 @@ def main():
                 except Exception:
                     out(f"{name}_shows_its_products", False, f"{wait_for} not drawn; page errors: {' | '.join(errors[-3:]) or 'none'}")
             page.wait_for_timeout(1500)
+            wide = page.evaluate("document.documentElement.scrollWidth")   # fifth pictures: the list was wider than the phone
+            out(f"{name}_fits_the_phone_width", wide <= 392, f"page width {wide} on a 390 screen")
             shots[name] = page.screenshot(type="jpeg", quality=55, full_page=full)
             out(f"{name}_opens", bool(r and r.ok), f"{r.status if r else '-'} {path}")
 

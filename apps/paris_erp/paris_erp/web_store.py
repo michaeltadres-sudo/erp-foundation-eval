@@ -31,7 +31,10 @@ STORE_CSS = (
     # goes under the name instead of beside it
     # the unit of measure beside the price ("650 / Nos") and the item code lines in the cart (fourth pictures) are not for a shopper
     "small.formatted-price.ml-2,.cart-items .item-subtitle,.cart-table .item-subtitle{display:none !important}"
-    "@media (max-width:576px){.list-row .col-8,.list-row .cart-action-container{flex:0 0 100%;max-width:100%;margin:6px 0 0 0 !important}}"
+    # (fifth pictures, run 53316702561: the row's inline flex box does not wrap, so it is made to wrap here)
+    "@media (max-width:576px){.list-row>.col-10>div:first-child{flex-wrap:wrap !important;margin:0 !important}"
+    ".list-row .col-8,.list-row .cart-action-container{flex:0 0 100% !important;max-width:100% !important;margin:6px 0 0 0 !important;padding:0 !important}"
+    ".list-row .cart-action-container .btn{width:100%}}"
 )
 
 
