@@ -304,6 +304,15 @@ def run():
                 continue
     _out("store_page_loads_the_store_script", bool(js) and st_js == 200 and "<html" not in body_js[:300].lower(),
          f"script={js.group(1) if js else 'not resolved (raw web.bundle.js)' if 'web.bundle.js' in html_pg else 'none'} status={st_js}")
+    import requests as _rq
+    base_, hdr_ = _base()
+    try:
+        ar_js = _rq.get(f"{base_}/paris-store.js", headers=dict(hdr_, **{"Accept-Language": "ar"}), timeout=30).text if base_ else ""
+        en_js = _rq.get(f"{base_}/paris-store.js", headers=dict(hdr_, **{"Accept-Language": "en"}), timeout=30).text if base_ else ""
+    except Exception as e:  # noqa: BLE001
+        ar_js, en_js = "", _err(e)
+    _out("store_scripts_get_arabic_words_on_an_arabic_page", "frappe._messages" in ar_js and "اختار المقاس واللون" in ar_js
+         and "/paris-store.js" in html_pg and "اختار" not in en_js, f"ar={ar_js[:90]!r} en={en_js[-40:]!r}")
     _out("store_css_hides_the_item_code_and_the_builder_line", ".product-code" in css and ".footer-powered" in css, f"css={st_css}")
     frappe.local.lang = "ar"
     frappe.clear_cache()

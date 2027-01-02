@@ -5,12 +5,19 @@ import sys
 import types
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+AR = {}
+APPS = ["frappe", "erpnext", "paris_erp", "webshop"]
 
 
 def _load(links, contacts):
     fr = types.ModuleType("frappe")
-    fr.db = types.SimpleNamespace(exists=lambda dt, f: f == "ar" if dt == "Language" else (f["parent"], f["link_doctype"], f["link_name"]) in links)
+    fr.db = types.SimpleNamespace(exists=lambda dt, f: f == "ar" if dt == "Language" else (f["parent"], f["link_doctype"], f["link_name"]) in links,
+                                  get_default=lambda k: "en" if k == "lang" else None)
     fr.get_all = lambda dt, filters=None, pluck=None, order_by=None: [c for c, e in contacts if e == filters["email_id"]]
+    fr.local = types.SimpleNamespace(lang="ar")
+    fr.get_installed_apps = lambda: list(APPS)
+    fr.get_app_path = lambda app: str(ROOT / "apps/paris_erp/paris_erp")
+    fr._ = lambda k: AR.get(k, k)
     utils = types.ModuleType("frappe.utils")
     utils.cstr = lambda v: "" if v is None else str(v)
     saved = {k: sys.modules.get(k) for k in ("frappe", "frappe.utils")}
@@ -90,9 +97,19 @@ def test_desk_users_and_chosen_languages_are_left_as_they_are():
     d = UserDoc(user_type="System User", language=None)
     m.arabic_for_new_shopper(d)
     assert d["language"] is None
-    d = UserDoc(user_type="Website User", language="en")
+    d = UserDoc(user_type="Website User", language="fr")
+    m.arabic_for_new_shopper(d)
+    assert d["language"] == "fr"
+    d = UserDoc(user_type="System User", language="en")
     m.arabic_for_new_shopper(d)
     assert d["language"] == "en"
+
+
+def test_a_sign_up_with_only_the_site_language_gets_arabic():
+    m = _load(set(), [])
+    d = UserDoc(user_type="Website User", language="en")      # Frappe put the site's language there before our hook runs
+    m.arabic_for_new_shopper(d)
+    assert d["language"] == "ar"
 
 
 def test_hooked_before_a_user_is_made():
@@ -116,3 +133,55 @@ def test_store_words_in_arabic_without_replacing_frappe_or_erpnext_words():
         assert kept not in t, kept
     for en, ar in t.items():                                                           # the same {0} places in both
         assert sorted(__import__("re").findall(r"\{\d?\}", en)) == sorted(__import__("re").findall(r"\{\d?\}", ar)), en
+
+
+def test_store_scripts_get_the_arabic_store_words_on_an_arabic_page_only():
+    import csv
+    import json
+
+    AR.clear()
+    AR.update({r[0]: r[1] for r in csv.reader((ROOT / "apps/paris_erp/paris_erp/translations/ar.csv").open(encoding="utf-8")) if r})
+    m = _load(set(), [])
+    words = m._store_words()
+    assert words["Select Variant for {0}"] == AR["Select Variant for {0}"] and len(words) == len(AR)
+    m.frappe.local.lang = "en"
+    assert m._store_words() == {}
+    m.frappe.local.lang = "ar"
+    p = m.StoreJsPage("/paris-store.js")
+    assert p.can_render() and not m.StoreJsPage("paris-store.css").can_render()
+    class Resp:                                    # a stand-in for werkzeug's Response (not installed where the unit tests run)
+        def __init__(self, body, status=200, mimetype=None):
+            self.body, self.status, self.mimetype, self.headers = body, status, mimetype, {}
+
+        def get_data(self, as_text=False):
+            return self.body
+
+    wz, wzw = types.ModuleType("werkzeug"), types.ModuleType("werkzeug.wrappers")
+    wzw.Response = Resp
+    saved = {k: sys.modules.get(k) for k in ("werkzeug", "werkzeug.wrappers")}
+    sys.modules["werkzeug"], sys.modules["werkzeug.wrappers"] = wz, wzw
+    try:
+        r = p.render()
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+    assert r.mimetype == "application/javascript" and r.headers["X-Content-Type-Options"] == "nosniff" and "Accept-Language" in r.headers["Vary"]
+    body = r.get_data(as_text=True)
+    start = body.index("frappe._messages||{},") + len("frappe._messages||{},")
+    assert json.loads(body[start:-2].replace("<\\/", "</")) == words and "</" not in body
+
+
+def test_store_script_hooked_on_every_store_page():
+    hooks = (ROOT / "apps/paris_erp/paris_erp/hooks.py").read_text(encoding="utf-8")
+    assert 'page_renderer.append("paris_erp.web_store.StoreJsPage")' in hooks and '["/paris-store.js"]' in hooks
+
+
+def test_no_store_no_change_to_a_new_account():
+    m = _load(set(), [])
+    m.frappe.get_installed_apps = lambda: ["frappe", "erpnext", "paris_erp"]
+    d = UserDoc(user_type="Website User", language="en")
+    m.arabic_for_new_shopper(d)
+    assert d["language"] == "en"

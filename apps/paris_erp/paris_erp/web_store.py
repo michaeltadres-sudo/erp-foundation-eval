@@ -9,6 +9,7 @@ import frappe
 from frappe.utils import cstr
 
 STORE_CSS_PATH = "paris-store.css"
+STORE_JS_PATH = "paris-store.js"
 # PARIS look for the store pages (the same navy and sand as the PARIS bar, paris_nav.js); colours only, Arabic right to left stays Frappe's own
 STORE_CSS = (
     ":root{--primary:#13294B;--primary-color:#13294B;--btn-primary:#13294B;--primary-light:#F4F1EA;--paris-sand:#E4DED3;--paris-gold:#B08D57}"
@@ -46,9 +47,15 @@ def fix_cart_contact(doc, method=None):
 
 
 def arabic_for_new_shopper(doc, method=None):
-    """A store sign-up (a Website User made with no language of its own) speaks Arabic: the first phone pictures showed the cart of such an
-    account in English, left to right. Desk users, and any account given a language, are left as they are."""
-    if cstr(doc.get("user_type")) == "Website User" and not cstr(doc.get("language")) and doc.meta.has_field("language") and frappe.db.exists("Language", "ar"):
+    """A store sign-up (a Website User) speaks Arabic: the first phone pictures showed the cart of such an account in English, left to right.
+    Frappe fills a new account's language with the site's own before this runs (the lab's is English, run 53298495785), so an account that has
+    no language or only the site's is given Arabic. Desk users, and a shopper given another language on purpose, are left as they are."""
+    if cstr(doc.get("user_type")) != "Website User" or not doc.meta.has_field("language") or not frappe.db.exists("Language", "ar"):
+        return
+    if "webshop" not in frappe.get_installed_apps():          # only a site with the store
+        return
+    site_lang = cstr(frappe.db.get_default("lang")) or "en"
+    if cstr(doc.get("language")) in ("", site_lang):
         doc.language = "ar"
 
 
@@ -66,5 +73,45 @@ class StoreCssPage:
 
         r = Response(STORE_CSS, status=200, mimetype="text/css")
         r.headers["Cache-Control"] = "no-cache, must-revalidate"
+        r.headers["X-Content-Type-Options"] = "nosniff"
+        return r
+
+
+def _store_words():
+    """The store words PARIS puts in Arabic (translations/ar.csv), as the current page's language gives them."""
+    import csv
+    import os
+
+    if not cstr(getattr(frappe.local, "lang", "")).startswith("ar"):
+        return {}
+    path = os.path.join(frappe.get_app_path("paris_erp"), "translations", "ar.csv")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        keys = [row[0] for row in csv.reader(f) if row]
+    return {k: frappe._(k) for k in keys}
+
+
+class StoreJsPage:
+    """hooks.page_renderer: /paris-store.js. Frappe gives a plain website page no words for its own scripts, so the size and colour picker and the
+    cart's buttons, which Webshop draws by script, stayed English on an Arabic page (the second phone pictures). This hands those scripts the
+    same Arabic store words; a page in any other language gets none."""
+
+    def __init__(self, path=None, http_status_code=None):
+        self.path = (path or "").strip("/ ")
+
+    def can_render(self):
+        return self.path == STORE_JS_PATH
+
+    def render(self):
+        import json
+
+        from werkzeug.wrappers import Response
+
+        words = json.dumps(_store_words(), ensure_ascii=False).replace("</", "<\\/")
+        body = "window.frappe=window.frappe||{};frappe._messages=Object.assign(frappe._messages||{}," + words + ");"
+        r = Response(body, status=200, mimetype="application/javascript")
+        r.headers["Cache-Control"] = "no-cache, must-revalidate"
+        r.headers["Vary"] = "Accept-Language, Cookie"
         r.headers["X-Content-Type-Options"] = "nosniff"
         return r

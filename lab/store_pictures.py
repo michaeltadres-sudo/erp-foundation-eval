@@ -49,7 +49,7 @@ try:
         made[code] = make_website_item(frappe.get_doc("Item", code).as_dict(), save=True)[0]
     attrs = {}
     for key, vals in (("المقاس", ("S", "M", "L")), ("اللون", ("أسود", "أحمر"))):
-        an = f"{key} {tag}"
+        an = key if not frappe.db.exists("Item Attribute", key) else f"{key} {tag}"   # a plain name, as a shop would have it, on a fresh lab
         frappe.get_doc({"doctype": "Item Attribute", "attribute_name": an,
                         "item_attribute_values": [{"attribute_value": v, "abbr": f"{key[:1]}{i}"} for i, v in enumerate(vals)]}).insert(ignore_permissions=True)
         attrs[key] = an

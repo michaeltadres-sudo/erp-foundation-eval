@@ -1050,3 +1050,5 @@ doc_events["User"]["before_insert"] = _as_list(doc_events["User"].get("before_in
 # WEB-1 (lab only): the PARIS colours on the website pages (the store), served by paris_erp.web_store (no /assets build needed)
 page_renderer.append("paris_erp.web_store.StoreCssPage")
 web_include_css = list(globals().get("web_include_css") or []) + ["/paris-store.css"]
+page_renderer.append("paris_erp.web_store.StoreJsPage")
+web_include_js = list(globals().get("web_include_js") or []) + ["/paris-store.js"]
