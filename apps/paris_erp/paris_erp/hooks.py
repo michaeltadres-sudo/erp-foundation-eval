@@ -1041,3 +1041,7 @@ for _ev, _fn in (("before_insert", "guard_opening"), ("before_submit", "guard_op
 app_include_js.append("/paris-nav.js")                  # served by paris_erp.menu.NavScriptPage (no /assets build needed)
 page_renderer.append("paris_erp.menu.MenuPage")
 page_renderer.append("paris_erp.menu.NavScriptPage")
+
+# WEB-1 (lab only): a returning shopper's cart keeps his own Contact (paris_erp.web_store); a no-op for every other Quotation
+doc_events.setdefault("Quotation", {})
+doc_events["Quotation"]["before_validate"] = _as_list(doc_events["Quotation"].get("before_validate")) + ["paris_erp.web_store.fix_cart_contact"]

@@ -258,7 +258,16 @@ def run():
             # what a returning shopper's second cart meets (seen 2 Jan: "Contact Person does not belong"): the contacts of his e-mail, for the design
             cts = frappe.get_all("Contact", filters={"email_id": shopper}, fields=["name", "creation"], order_by="creation asc")
             links = {c.name: frappe.get_all("Dynamic Link", filters={"parenttype": "Contact", "parent": c.name}, pluck="link_name") for c in cts}
-            _out("returning_shopper_contacts_recorded", True, f"contacts={links}")
+            frappe.set_user(shopper)
+            try:
+                C.update_cart(vcode, 1)
+                again = ""
+            except Exception as e:  # noqa: BLE001
+                again = _err(e)
+            finally:
+                frappe.set_user("Administrator")
+            frappe.db.commit()
+            _out("returning_shopper_fills_a_second_cart", not again, again or f"contacts={links}")
             shopper2 = f"web1.shopper2.{TAG}@example.com"
             frappe.get_doc({"doctype": "User", "email": shopper2, "first_name": f"TEST WEB1 shopper2 {TAG}", "user_type": "Website User",
                             "send_welcome_email": 0, "new_password": "T-" + secrets.token_hex(10) + "-Aa9!"}).insert(ignore_permissions=True)
