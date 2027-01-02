@@ -198,6 +198,69 @@ def run():
     frappe.db.rollback()
     _out("shopper_refused_the_owner_home", not leaked, "")
 
+    # step 3 (lab): one model in sizes and colours; the store shows the model once and the visitor picks a size and a colour
+    vcode, why3 = None, ""
+    try:
+        from erpnext.controllers.item_variant import create_variant
+
+        attrs = {}
+        for key, vals in (("Size", ("S", "M", "L")), ("Colour", ("Black", "Red"))):
+            an = f"TEST WEB1 {key} {TAG}"
+            frappe.get_doc({"doctype": "Item Attribute", "attribute_name": an,
+                            "item_attribute_values": [{"attribute_value": v, "abbr": v[:2].upper()} for v in vals]}).insert(ignore_permissions=True)
+            attrs[key] = an
+        tcode = f"TEST-WEB1-MODEL-{TAG}"
+        frappe.get_doc({"doctype": "Item", "item_code": tcode, "item_name": f"TEST WEB1 model {TAG}", "item_group": ig, "stock_uom": "Nos",
+                        "is_stock_item": 1, "has_variants": 1, "variant_based_on": "Item Attribute",
+                        "attributes": [{"attribute": attrs["Size"]}, {"attribute": attrs["Colour"]}]}).insert(ignore_permissions=True)
+        made = []
+        for sz in ("S", "M", "L"):
+            for col in ("Black", "Red"):
+                v = create_variant(tcode, {attrs["Size"]: sz, attrs["Colour"]: col})
+                v.insert(ignore_permissions=True)
+                frappe.get_doc({"doctype": "Item Price", "item_code": v.name, "price_list": PL, "price_list_rate": 450}).insert(ignore_permissions=True)
+                made.append((sz, col, v.name))
+        if ws.meta.has_field("enable_variants"):
+            frappe.db.set_single_value("Webshop Settings", "enable_variants", 1)
+        res = make_website_item(frappe.get_doc("Item", tcode).as_dict(), save=True)
+        twi = res[0] if isinstance(res, (list, tuple)) else res
+        frappe.db.commit()
+        _out("model_with_six_size_colour_pieces_published", bool(twi) and len(made) == 6, f"website_item={twi} pieces={len(made)}")
+        troute = frappe.db.get_value("Website Item", twi, "route")
+        st, html = page(troute)
+        _out("model_page_offers_size_and_colour", st == 200 and attrs["Size"] in html and attrs["Colour"] in html, f"status={st}")
+        from webshop.webshop.variant_selector.utils import get_next_attribute_and_values
+
+        frappe.set_user("Guest")
+        pick = get_next_attribute_and_values(tcode, {attrs["Size"]: "M", attrs["Colour"]: "Red"})
+        frappe.set_user("Administrator")
+        want = [c for sz, col, c in made if sz == "M" and col == "Red"][0]
+        vcode = (pick.get("exact_match") or [None])[0]
+        _out("visitor_picks_size_m_red_and_gets_that_piece", vcode == want, f"exact_match={pick.get('exact_match')} want={want}")
+        data3 = get_product_filter_data({"field_filters": {}, "attribute_filters": {}, "start": 0, "item_group": None})
+        codes = [x.get("item_code") for x in (data3 or {}).get("items") or []]
+        _out("store_list_shows_the_model_once_not_its_six_pieces", tcode in codes and not any(c for _s, _c, c in made if c in codes), f"codes={codes}")
+    except Exception as e:  # noqa: BLE001
+        frappe.set_user("Administrator")
+        frappe.db.rollback()
+        why3 = _err(e)
+        _out("model_with_six_size_colour_pieces_published", False, why3)
+    if vcode:
+        try:
+            from webshop.webshop.shopping_cart import cart as C
+
+            frappe.set_user(shopper)
+            q = C.update_cart(vcode, 1)
+            frappe.set_user("Administrator")
+            qn = frappe.get_all("Quotation", filters={"party_name": frappe.db.get_value("Portal User", {"user": shopper}, "parent"), "docstatus": 0},
+                                pluck="name", order_by="creation desc", limit=1)
+            line = frappe.get_all("Quotation Item", filters={"parent": qn[0] if qn else "", "item_code": vcode}, fields=["rate", "qty"])
+            _out("shopper_puts_the_chosen_piece_in_the_cart_at_its_price", bool(line) and float(line[0].rate) == 450, f"cart={line} {type(q).__name__}")
+        except Exception as e:  # noqa: BLE001
+            frappe.set_user("Administrator")
+            frappe.db.rollback()
+            _out("shopper_puts_the_chosen_piece_in_the_cart_at_its_price", False, _err(e))
+
     # a visitor gets nothing of ours: our desk pages and owner figures stay closed
     for method in ("paris_erp.owner_home.get_home", "paris_erp.daily_report.get_daily_report"):
         frappe.set_user("Guest")
