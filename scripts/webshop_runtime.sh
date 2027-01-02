@@ -27,6 +27,16 @@ for app in $APPS; do
   tail -2 "/tmp/ws_getapp_$app.log" | cut -c1-200
 done
 
+# The store pages load Webshop's own script and style (web.bundle.js). The first phone pictures (run 53298493979) showed the product list empty
+# with "web.bundle.js" not found: build the two apps' files here, before they are copied, so every container gets the built files.
+echo "webshop_runtime: build the store's screen files (backend container)"
+for app in $APPS; do
+  $COMPOSE exec -T backend bash -c "cd $B && bench build --app $app" > "/tmp/ws_build_$app.log" 2>&1 \
+    || { echo "webshop_runtime: build $app failed:"; tail -20 "/tmp/ws_build_$app.log" | cut -c1-200; exit 1; }
+done
+$COMPOSE exec -T backend bash -c "grep -q '\"web.bundle.js\"' $B/assets/assets.json" \
+  || { echo "webshop_runtime: web.bundle.js is not in the built files list"; exit 1; }
+
 echo "webshop_runtime: copy the two apps into the other containers"
 $COMPOSE exec -T backend bash -c "cd $B/apps && find payments webshop -name node_modules -prune -exec rm -rf {} + ; tar --exclude=.git -czf /tmp/ws_apps.tgz $APPS" || exit 1
 $COMPOSE cp backend:/tmp/ws_apps.tgz ./ws_apps.tgz || exit 1
@@ -41,6 +51,18 @@ for svc in frontend queue-short queue-long scheduler; do
   echo "webshop_runtime: $svc ok"
 done
 rm -f ws_apps.tgz
+# The stock image keeps the built files list (assets.json) and the links to each app's files in $B/assets inside EACH container, so the
+# frontend web server would not know the store's files the backend built (as scripts/posawesome_runtime.sh found for POS Awesome).
+echo "webshop_runtime: publish the built files list to the other containers"
+links=""
+for app in $APPS; do links="$links $app=$($COMPOSE exec -T backend bash -c "readlink $B/assets/$app || true" | tr -d '\r')"; done
+$COMPOSE exec -T backend bash -c "cd $B/assets && tar -czf - assets.json \$(ls assets-rtl.json 2>/dev/null)" > ./ws_assets.tgz || exit 1
+for svc in frontend queue-short queue-long scheduler; do
+  $COMPOSE exec -T "$svc" bash -c "cd $B/assets && tar -xzf - && for l in $links; do a=\${l%%=*}; t=\${l#*=}; if [ -n \"\$t\" ]; then ln -sfn \"\$t\" \"\$a\"; fi; done" < ./ws_assets.tgz \
+    || { echo "webshop_runtime: publishing the built files to $svc failed"; rm -f ws_assets.tgz; exit 1; }
+done
+rm -f ws_assets.tgz
+$COMPOSE exec -T frontend bash -c "grep -o '\"web.bundle.js\": *\"[^\"]*\"' $B/assets/assets.json" | sed 's/^/webshop_runtime: frontend knows /'
 bash scripts/apps_txt.sh || exit 1
 for app in $APPS; do
   if $COMPOSE exec -T backend bench --site $SITE list-apps 2>/dev/null | grep -q "^$app\b"; then continue; fi

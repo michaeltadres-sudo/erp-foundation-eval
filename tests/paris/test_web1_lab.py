@@ -32,3 +32,12 @@ def test_store_pictures_keep_the_fake_password_out_of_logs_and_command_lines():
 def test_store_pictures_only_on_a_store_branch():
     lc = (ROOT / "lab/lab_check.py").read_text(encoding="utf-8")
     assert 'os.path.exists(os.path.join(HERE, "webshop.on"))' in lc and "store_pictures_check()" in lc
+
+
+def test_store_screen_files_are_built_and_reach_the_web_server():
+    # run 53298493979: the store page asked for "web.bundle.js" and got nothing, so the product list stayed empty
+    sh = (ROOT / "scripts/webshop_runtime.sh").read_text(encoding="utf-8")
+    build, copy, publish = sh.index("bench build --app $app"), sh.index("copy the two apps into the other containers\""), sh.index("tar -czf - assets.json")
+    assert build < copy < publish, "built before the apps are copied, and the files list sent after"
+    assert "for svc in frontend queue-short queue-long scheduler; do" in sh[publish:]
+    assert "ln -sfn" in sh[publish:] and '"web.bundle.js"' in sh

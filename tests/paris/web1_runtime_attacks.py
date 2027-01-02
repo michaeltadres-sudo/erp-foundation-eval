@@ -290,6 +290,20 @@ def run():
     st_css, css = page("paris-store.css")
     st_pg, html_pg = page("all-products")
     _out("store_pages_carry_the_paris_colours", st_css == 200 and "#13294B" in css and "/paris-store.css" in html_pg, f"css={st_css} page={st_pg}")
+    import re as _re
+    js = _re.search(r'src="(/assets/webshop/[^"]*web\.bundle[^"]*\.js)"', html_pg)
+    st_js, body_js = 0, ""
+    if js:                                           # built files are served by the web server in front (nginx), not by the Python app behind it
+        import requests
+        for b in ("http://frontend:8080", "http://localhost:8080", "http://127.0.0.1:8080"):
+            try:
+                r_ = requests.get(b + js.group(1), headers={"Host": frappe.local.site}, timeout=20)
+                st_js, body_js = r_.status_code, r_.text
+                break
+            except Exception:  # noqa: BLE001
+                continue
+    _out("store_page_loads_the_store_script", bool(js) and st_js == 200 and "<html" not in body_js[:300].lower(),
+         f"script={js.group(1) if js else 'not resolved (raw web.bundle.js)' if 'web.bundle.js' in html_pg else 'none'} status={st_js}")
     _out("store_css_hides_the_item_code_and_the_builder_line", ".product-code" in css and ".footer-powered" in css, f"css={st_css}")
     frappe.local.lang = "ar"
     frappe.clear_cache()
