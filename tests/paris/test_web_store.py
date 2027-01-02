@@ -65,3 +65,10 @@ def test_no_linked_contact_leaves_the_cart_as_it_is():
 def test_hooked_before_validate():
     hooks = (ROOT / "apps/paris_erp/paris_erp/hooks.py").read_text(encoding="utf-8")
     assert '"paris_erp.web_store.fix_cart_contact"' in hooks and 'doc_events["Quotation"]["before_validate"]' in hooks
+
+
+def test_store_look_is_served_and_included():
+    hooks = (ROOT / "apps/paris_erp/paris_erp/hooks.py").read_text(encoding="utf-8")
+    assert 'page_renderer.append("paris_erp.web_store.StoreCssPage")' in hooks and '"/paris-store.css"' in hooks
+    m = _load(set(), [])
+    assert m.STORE_CSS_PATH == "paris-store.css" and "#13294B" in m.STORE_CSS and "<" not in m.STORE_CSS

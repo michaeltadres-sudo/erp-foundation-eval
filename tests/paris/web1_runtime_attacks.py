@@ -284,6 +284,11 @@ def run():
             frappe.db.rollback()
             _out("shopper_puts_the_chosen_piece_in_the_cart_at_its_price", False, _err(e))
 
+    # the PARIS look: the colours are served and the store pages load them
+    st_css, css = page("paris-store.css")
+    st_pg, html_pg = page("all-products")
+    _out("store_pages_carry_the_paris_colours", st_css == 200 and "#13294B" in css and "/paris-store.css" in html_pg, f"css={st_css} page={st_pg}")
+
     # a visitor gets nothing of ours: our desk pages and owner figures stay closed
     for method in ("paris_erp.owner_home.get_home", "paris_erp.daily_report.get_daily_report"):
         frappe.set_user("Guest")
