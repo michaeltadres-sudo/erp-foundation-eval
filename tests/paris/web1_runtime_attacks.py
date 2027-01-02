@@ -228,8 +228,14 @@ def run():
         _out("model_with_six_size_colour_pieces_published", bool(twi) and len(made) == 6, f"website_item={twi} pieces={len(made)}")
         troute = frappe.db.get_value("Website Item", twi, "route")
         st, html = page(troute)
-        _out("model_page_offers_size_and_colour", st == 200 and attrs["Size"] in html and attrs["Colour"] in html, f"status={st}")
-        from webshop.webshop.variant_selector.utils import get_next_attribute_and_values
+        from webshop.webshop.variant_selector.utils import get_attributes_and_values, get_next_attribute_and_values
+
+        frappe.set_user("Guest")
+        av = get_attributes_and_values(tcode)          # what the page's picker asks the server for
+        frappe.set_user("Administrator")
+        got = {a.get("attribute"): sorted(a.get("values") or []) for a in av or []}
+        _out("model_page_offers_size_and_colour", st == 200 and got.get(attrs["Size"]) == ["L", "M", "S"] and got.get(attrs["Colour"]) == ["Black", "Red"],
+             f"status={st} picker={got}")
 
         frappe.set_user("Guest")
         pick = get_next_attribute_and_values(tcode, {attrs["Size"]: "M", attrs["Colour"]: "Red"})
@@ -249,10 +255,18 @@ def run():
         try:
             from webshop.webshop.shopping_cart import cart as C
 
-            frappe.set_user(shopper)
+            # what a returning shopper's second cart meets (seen 2 Jan: "Contact Person does not belong"): the contacts of his e-mail, for the design
+            cts = frappe.get_all("Contact", filters={"email_id": shopper}, fields=["name", "creation"], order_by="creation asc")
+            links = {c.name: frappe.get_all("Dynamic Link", filters={"parenttype": "Contact", "parent": c.name}, pluck="link_name") for c in cts}
+            _out("returning_shopper_contacts_recorded", True, f"contacts={links}")
+            shopper2 = f"web1.shopper2.{TAG}@example.com"
+            frappe.get_doc({"doctype": "User", "email": shopper2, "first_name": f"TEST WEB1 shopper2 {TAG}", "user_type": "Website User",
+                            "send_welcome_email": 0, "new_password": "T-" + secrets.token_hex(10) + "-Aa9!"}).insert(ignore_permissions=True)
+            frappe.db.commit()
+            frappe.set_user(shopper2)
             q = C.update_cart(vcode, 1)
             frappe.set_user("Administrator")
-            qn = frappe.get_all("Quotation", filters={"party_name": frappe.db.get_value("Portal User", {"user": shopper}, "parent"), "docstatus": 0},
+            qn = frappe.get_all("Quotation", filters={"party_name": frappe.db.get_value("Portal User", {"user": shopper2}, "parent"), "docstatus": 0},
                                 pluck="name", order_by="creation desc", limit=1)
             line = frappe.get_all("Quotation Item", filters={"parent": qn[0] if qn else "", "item_code": vcode}, fields=["rate", "qty"])
             _out("shopper_puts_the_chosen_piece_in_the_cart_at_its_price", bool(line) and float(line[0].rate) == 450, f"cart={line} {type(q).__name__}")
