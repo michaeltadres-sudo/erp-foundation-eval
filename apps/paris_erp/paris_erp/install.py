@@ -277,6 +277,9 @@ def after_migrate():
 
     if emergency._expected() is None:
         emergency.expect_current()            # D-066: the values a fresh or migrated site has are the expected ones (out-of-band changes are compared with them)
+    from paris_erp import web_store
+
+    web_store.ensure_store_visitor()          # WEB-1 (lab): a store visitor has one fixed customer; nothing without Webshop
 
 
 def before_uninstall():

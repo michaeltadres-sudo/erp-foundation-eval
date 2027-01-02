@@ -185,3 +185,13 @@ def test_no_store_no_change_to_a_new_account():
     d = UserDoc(user_type="Website User", language="en")
     m.arabic_for_new_shopper(d)
     assert d["language"] == "en"
+
+
+def test_store_visitor_made_after_every_migrate_and_only_with_the_store():
+    src = (ROOT / "apps/paris_erp/paris_erp/web_store.py").read_text(encoding="utf-8")
+    body = src[src.index("def ensure_store_visitor"):]
+    assert body.index('"webshop" not in frappe.get_installed_apps()') < body.index("frappe.new_doc(\"Customer\")")
+    assert 'frappe.log_error(title="PARIS store visitor"' in body            # never stops a migrate
+    install = (ROOT / "apps/paris_erp/paris_erp/install.py").read_text(encoding="utf-8")
+    after = install[install.index("def after_migrate"):install.index("def before_uninstall")]
+    assert "web_store.ensure_store_visitor()" in after

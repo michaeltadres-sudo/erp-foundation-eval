@@ -120,12 +120,21 @@ def run():
         _out("product_page_shows_the_price", st == 200 and "321" in html, f"status={st}")
     st, html = page("all-products")
     _out("product_list_opens_for_a_visitor", st == 200, f"status={st} {last_error() if st >= 500 else ''}")
+    # a visitor has one fixed customer of his own (third phone pictures, run 53305569291: "Customer Guest already exists", empty list)
+    visitor = frappe.db.get_value("Portal User", {"user": "Guest", "parenttype": "Customer"}, "parent")
+    customers_before = frappe.db.count("Customer")
+    _out("store_visitor_has_one_fixed_customer", bool(visitor), f"visitor={visitor!r}")
     try:
         from webshop.webshop.api import get_product_filter_data
+        from webshop.webshop.shopping_cart.cart import get_party as _gp
 
         frappe.set_user("Guest")
+        party_ = _gp()
         data = get_product_filter_data({"field_filters": {}, "attribute_filters": {}, "start": 0, "item_group": None})
+        get_product_filter_data({"field_filters": {}, "attribute_filters": {}, "start": 0, "item_group": None})
         frappe.set_user("Administrator")
+        _out("a_visitor_is_found_not_made", party_ is not None and party_.name == visitor and frappe.db.count("Customer") == customers_before,
+             f"party={getattr(party_, 'name', None)!r} customers {customers_before}->{frappe.db.count('Customer')}")
         items = (data or {}).get("items") or []
         mine = [x for x in items if x.get("item_code") == code]
         _out("product_list_has_the_fake_product", bool(mine), f"items={len(items)}")

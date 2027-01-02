@@ -115,3 +115,58 @@ class StoreJsPage:
         r.headers["Vary"] = "Accept-Language, Cookie"
         r.headers["X-Content-Type-Options"] = "nosniff"
         return r
+
+
+VISITOR_EMAIL = "guest@example.com"      # Frappe's own Guest user carries this address
+VISITOR_NAME = "زائر المتجر"
+
+
+def ensure_store_visitor():
+    """Webshop asks "which customer is this?" on every store page, a visitor's too, and for a visitor with no customer it makes one named after
+    the Guest user, in the middle of showing the page. The third phone pictures (run 53305569291) caught that failing ("Customer Guest already
+    exists") and the product list stayed empty. On a site with the store, a visitor gets one fixed customer of his own (no money, no orders: a
+    visitor cannot order without signing in), with the Guest user's address on its contact, so Webshop finds it and makes nothing.
+    Runs after every migrate; does nothing without Webshop. A customer already named after the Guest user is used rather than a second one."""
+    if "webshop" not in frappe.get_installed_apps():
+        return None
+    try:
+        cust = frappe.db.get_value("Portal User", {"user": "Guest", "parenttype": "Customer"}, "parent")
+        if not cust or not frappe.db.exists("Customer", cust):
+            cust = frappe.db.get_value("Customer", {"customer_name": ["in", [VISITOR_NAME, "Guest"]]}, "name")
+        if not cust:
+            from frappe.utils.nestedset import get_root_of
+
+            c = frappe.new_doc("Customer")
+            group = (frappe.db.get_single_value("Webshop Settings", "default_customer_group")
+                     or (frappe.get_all("Customer Group", filters={"is_group": 0}, pluck="name", order_by="creation asc", limit=1) or [None])[0]
+                     or get_root_of("Customer Group"))
+            c.update({"customer_name": VISITOR_NAME, "customer_type": "Individual", "customer_group": group, "territory": get_root_of("Territory")})
+            c.flags.ignore_mandatory = True
+            c.insert(ignore_permissions=True)
+            cust = c.name
+        if not frappe.db.exists("Portal User", {"user": "Guest", "parent": cust, "parenttype": "Customer"}):
+            c = frappe.get_doc("Customer", cust)
+            c.append("portal_users", {"user": "Guest"})
+            c.flags.ignore_mandatory = True
+            c.flags.ignore_permissions = True
+            c.save()
+        contact = None
+        for name in frappe.get_all("Contact Email", filters={"email_id": VISITOR_EMAIL, "parenttype": "Contact"}, pluck="parent"):
+            if frappe.db.exists("Contact", name):
+                contact = name
+                break
+        if contact and not _linked(contact, "Customer", cust):
+            d = frappe.get_doc("Contact", contact)
+            d.set("links", [{"link_doctype": "Customer", "link_name": cust}])     # the first link is the one Webshop reads
+            d.flags.ignore_mandatory = True
+            d.save(ignore_permissions=True)
+        elif not contact:
+            d = frappe.new_doc("Contact")
+            d.update({"first_name": VISITOR_NAME, "email_ids": [{"email_id": VISITOR_EMAIL, "is_primary": 1}],
+                      "links": [{"link_doctype": "Customer", "link_name": cust}]})
+            d.flags.ignore_mandatory = True
+            d.insert(ignore_permissions=True)
+        return cust
+    except Exception:  # noqa: BLE001 - the store's visitor must never stop a migrate
+        frappe.log_error(title="PARIS store visitor", message=frappe.get_traceback())
+        return None
