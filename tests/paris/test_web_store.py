@@ -201,3 +201,8 @@ def test_store_visitor_made_after_every_migrate_and_only_with_the_store():
 def test_list_rows_fit_a_phone():
     m = _load(set(), [])
     assert "@media (max-width:576px){.list-row .col-8,.list-row .cart-action-container{flex:0 0 100%" in m.STORE_CSS
+
+
+def test_unit_and_cart_code_lines_hidden():
+    m = _load(set(), [])
+    assert "small.formatted-price.ml-2" in m.STORE_CSS and ".item-subtitle" in m.STORE_CSS

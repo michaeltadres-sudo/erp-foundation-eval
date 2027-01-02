@@ -51,7 +51,7 @@ try:
     for key, vals in (("المقاس", ("S", "M", "L")), ("اللون", ("أسود", "أحمر"))):
         an = key if not frappe.db.exists("Item Attribute", key) else f"{key} {tag}"   # a plain name, as a shop would have it, on a fresh lab
         frappe.get_doc({"doctype": "Item Attribute", "attribute_name": an,
-                        "item_attribute_values": [{"attribute_value": v, "abbr": f"{key[:1]}{i}"} for i, v in enumerate(vals)]}).insert(ignore_permissions=True)
+                        "item_attribute_values": [{"attribute_value": v, "abbr": {"أسود": "BLK", "أحمر": "RED"}.get(v, v)} for v in vals]}).insert(ignore_permissions=True)
         attrs[key] = an
     t = f"TEST-STORE-{tag}-MODEL"
     frappe.get_doc({"doctype": "Item", "item_code": t, "item_name": "فستان بونشو (مقاسات وألوان)", "item_group": ig, "stock_uom": "Nos",

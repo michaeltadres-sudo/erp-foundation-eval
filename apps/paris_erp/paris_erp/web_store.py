@@ -29,6 +29,8 @@ STORE_CSS = (
     ".product-code,.footer-powered{display:none !important}"
     # the product list as rows on a phone: the fourth pictures showed the add-to-cart button pushed off the screen; on a narrow screen the button
     # goes under the name instead of beside it
+    # the unit of measure beside the price ("650 / Nos") and the item code lines in the cart (fourth pictures) are not for a shopper
+    "small.formatted-price.ml-2,.cart-items .item-subtitle,.cart-table .item-subtitle{display:none !important}"
     "@media (max-width:576px){.list-row .col-8,.list-row .cart-action-container{flex:0 0 100%;max-width:100%;margin:6px 0 0 0 !important}}"
 )
 
